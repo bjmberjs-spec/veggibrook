@@ -162,9 +162,21 @@
     zippy:    { hp: 110, spd: 0.48, bite: 30, r: 0.28, col: '#ff8ad0', dark: '#a8337a' },
     hopper:   { hp: 230, spd: 0.3, bite: 38, r: 0.36, col: '#ffb347', dark: '#a8581a' },
     splitter: { hp: 420, spd: 0.17, bite: 50, r: 0.45, col: '#b98cff', dark: '#5b2f9a' },
-    king:     { hp: 3200, spd: 0.11, bite: 110, r: 0.62, col: '#c6e84a', dark: '#5f7a12' }
+    king:     { hp: 3200, spd: 0.11, bite: 110, r: 0.62, col: '#c6e84a', dark: '#5f7a12' },
+    shield:   { hp: 200, spd: 0.22, bite: 38, r: 0.36, col: '#e8e070', dark: '#7a7012', shield: 180 },
+    balloon:  { hp: 170, spd: 0.26, bite: 34, r: 0.34, col: '#ffa0a0', dark: '#a03a4a', balloon: 70 },
+    bouncy:   { hp: 220, spd: 0.32, bite: 36, r: 0.34, col: '#ffb070', dark: '#a8501a' },
+    mama:     { hp: 520, spd: 0.14, bite: 46, r: 0.5, col: '#a8f0b0', dark: '#2a7a4a' },
+    ice:      { hp: 240, spd: 0.22, bite: 34, r: 0.36, col: '#bfefff', dark: '#3a7ab0' },
+    ghost:    { hp: 230, spd: 0.25, bite: 36, r: 0.36, col: '#f4f4ff', dark: '#7a7ab0' },
+    gummy:    { hp: 330, spd: 0.21, bite: 40, r: 0.38, col: '#ff8ac8', dark: '#a02a6a' }
   };
-  const ENEMY_UNLOCK = { gloop: 1, beetle: 2, zippy: 3, hopper: 4, splitter: 5 };
+  // world 1 keeps its five slimes; new ones join from world 2 on
+  const ENEMY_UNLOCK = { gloop: 1, beetle: 2, zippy: 3, hopper: 4, splitter: 5, shield: 23, balloon: 27, bouncy: 38, mama: 45, ice: 53, ghost: 67, gummy: 88 };
+  const ENEMY_NAMES = { gloop: 'Gloop', beetle: 'Acorn Beetle', zippy: 'Zippy', hopper: 'Hopper', splitter: 'Splitter', shield: 'Leaf Shield', balloon: 'Balloon Slime', bouncy: 'Bouncy Ball', mama: 'Mama Gloop', ice: 'Frosty', ghost: 'Ghosty', gummy: 'Gummy', king: 'Boss' };
+  const BOSS_NAMES = ['King Gloop', 'Mushroom Mega', 'Pumpkin Rolly', 'Snow Blob', 'Moon Jelly', 'Candy Queen'];
+  const BOSS_LOOK = [['#c6e84a', '#5f7a12'], ['#ff8a7a', '#8a2a20'], ['#ffb04a', '#8a4a08'], ['#e8f6ff', '#4a7aa8'], ['#c8a8ff', '#4a2a8a'], ['#ffa8e0', '#8a2a6a']];
+  const BOSS_SUMMON = ['gloop', 'gloop', 'bouncy', 'ice', 'ghost', 'gummy'];
   const NLEVELS = 101;
   // 6 worlds; a boss every 10 levels (+ an early intro boss on 6), grand finale on 101
   const WORLDS = [
@@ -221,6 +233,9 @@
     if (en.includes('beetle')) want.push('tomato', 'melon');
     if (en.includes('zippy')) want.push('frost');
     if (en.includes('king')) want.push('bomb', 'chili');
+    if (en.includes('balloon')) want.splice(4, 0, 'corn', 'starfruit', 'cactus');
+    if (en.includes('shield')) want.push('melon', 'tomato');
+    if (en.includes('ice')) want.push('lettuce');
     want.push('corn', 'melon', 'cactus', 'tomato', 'starfruit', 'frost', 'bomb', 'chili', 'potato', 'lettuce', 'pumpkin', 'garlic', 'onion', 'kiwi', 'bramble', 'cabbage', 'bean');
     const out = [];
     for (const k of want) if (pool.includes(k) && !out.includes(k)) out.push(k);
@@ -279,11 +294,11 @@
       }
     }
     tm += 6;
-    list.push({ t: tm, flag: L === NLEVELS ? 'The Grand King Gloop!' : BOSS_LEVELS.includes(L) ? 'King Gloop approaches!' : 'Final wave!' });
+    list.push({ t: tm, flag: L === NLEVELS ? 'All the Bosses are here!' : BOSS_LEVELS.includes(L) ? BOSS_NAMES[Math.max(0, WORLDS.findIndex(w => L >= w.from && L <= w.to))] + ' approaches!' : 'Final wave!' });
     const fin = 4 + Math.min(L, 12) + Math.floor(Math.max(0, L - 12) / 8);
     for (let k = 0; k < fin; k++) list.push({ t: tm + 3 + k * 1.1, type: k % 2 ? types[Math.floor(Math.random() * types.length)] : 'gloop', row: lanes[k % lanes.length] });
     if (BOSS_LEVELS.includes(L)) list.push({ t: tm + 5, type: 'king', row: 2 });
-    if (L === NLEVELS) { list.push({ t: tm + 14, type: 'king', row: 0 }); list.push({ t: tm + 14, type: 'king', row: 4 }); }
+    if (L === NLEVELS) { list.push({ t: tm + 14, type: 'king', row: 0, boss: 2 }); list.push({ t: tm + 14, type: 'king', row: 4, boss: 4 }); }
     return list.sort((a, b) => a.t - b.t);
   }
 
@@ -661,6 +676,7 @@
       }
     }
     if (shelled) { g.restore(); pumpkinFront(1 - p.shell / p.shellMax); }
+    if (p && p.frozenT > 0) { g.fillStyle = 'rgba(200,240,255,0.5)'; g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineWidth = 2.5; rr(-38, -46, 76, 86, 16); g.fill(); g.stroke(); g.fillStyle = '#fff'; g.beginPath(); g.ellipse(-20, -30, 5, 12, 0.5, 0, TAU); g.fill(); }
     g.restore();
   }
   function pumpkinBody(x, y, k, dmg, back) {
@@ -683,21 +699,35 @@
   // ---------- Enemy sprites ----------
   function drawEnemy(e) {
     const d = ENEMIES[e.type];
-    const sc = e.type === 'king' ? 1.75 : e.small ? 0.72 : e.type === 'splitter' ? 1.25 : e.type === 'zippy' ? 0.82 : 1;
+    const sc = e.type === 'king' ? 1.75 : e.small ? 0.72 : e.type === 'splitter' ? 1.25 : e.type === 'mama' ? 1.35 : e.type === 'zippy' || e.type === 'bouncy' ? 0.85 : 1;
+    const flying = e.type === 'balloon' && e.fly !== false;
     const wob = Math.sin(t * 7 + e.seed * 5);
     let sx = 1 + wob * 0.05, sy = 1 - wob * 0.05;
     if (e.eating) { const k = Math.abs(Math.sin(t * 9)); sx += k * 0.1; sy -= k * 0.1; }
     let hop = 0;
     if (e.type === 'hopper') hop = Math.abs(Math.sin(t * 5 + e.seed)) * 10;
+    if (e.type === 'bouncy') hop = Math.abs(Math.sin(t * 6 + e.seed)) * 16;
+    if (flying) hop = e.icon ? 6 : 46 + Math.sin(t * 2 + e.seed * 3) * 5;
     if (e.jump > 0) hop = Math.sin((1 - e.jump / 0.7) * Math.PI) * 60;
     g.save();
-    shadow(30 * sc, 34);
+    const ghosty = (e.type === 'ghost' && (e.x == null || e.x > 6.5)) || e.ghostT > 0;
+    if (ghosty) g.globalAlpha *= 0.35 + Math.sin(t * 4 + e.seed) * 0.1;
+    else if (e.type === 'ghost') g.globalAlpha *= 0.85;
+    shadow(30 * sc * (flying ? 0.6 : 1), 34);
     g.translate(0, -hop);
+    if (flying) { // balloon on a string
+      g.strokeStyle = '#7a5a5a'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, -28); g.quadraticCurveTo(6, -46, 0, -60); g.stroke();
+      g.fillStyle = rg(-8, -86, 30, '#ffd0d8', '#ff4a6a'); g.strokeStyle = '#8a1a2a'; g.lineWidth = 3;
+      g.beginPath(); g.ellipse(0, -84, 22, 26, Math.sin(t * 2) * 0.1, 0, TAU); g.fill(); g.stroke();
+      g.fillStyle = 'rgba(255,255,255,0.6)'; g.beginPath(); g.ellipse(-8, -92, 5, 9, 0.4, 0, TAU); g.fill();
+      g.fillStyle = '#8a1a2a'; g.beginPath(); g.moveTo(-4, -57); g.lineTo(4, -57); g.lineTo(0, -62); g.fill();
+    }
     g.scale(sc * sx, sc * sy); g.translate(0, (1 - sy) * 30);
     const slow = e.slowT > 0;
     const flash = e.flash > 0;
-    const body = flash ? '#ffffff' : slow ? '#bfefff' : d.col;
-    const dark = slow ? '#3a8ab0' : d.dark;
+    const look = e.type === 'king' ? BOSS_LOOK[e.boss || 0] : [d.col, d.dark];
+    const body = flash ? '#ffffff' : slow ? '#bfefff' : look[0];
+    const dark = slow ? '#3a8ab0' : look[1];
     if (e.type === 'beetle') {
       g.strokeStyle = '#1a2a4a'; g.lineWidth = 3.5;
       for (let i = -1; i <= 1; i++) { const k = Math.sin(t * 14 + i * 2) * 5; g.beginPath(); g.moveTo(i * 14, 22); g.lineTo(i * 16 + k, 36); g.stroke(); }
@@ -722,20 +752,60 @@
       if (e.type === 'splitter') { g.fillStyle = 'rgba(255,255,255,0.35)'; [[12, 12, 6], [20, -4, 4], [-6, 20, 4]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x + Math.sin(t * 2 + r) * 2, y, r, 0, TAU); g.fill(); }); }
       if (e.type === 'zippy' && !e.eating) { g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 3; for (let i = 0; i < 3; i++) { g.beginPath(); g.moveTo(42 + i * 4, -10 + i * 12); g.lineTo(58 + i * 4, -10 + i * 12); g.stroke(); } }
       const ey = e.type === 'king' ? -6 : -4;
-      eyes(-6, ey, 11, 8, blinkOf(e.seed), -0.6, e.type === 'king');
+      eyes(-6, ey, 11, 8, blinkOf(e.seed), -0.6, e.type === 'king' && !(e.boss > 0 && e.boss !== 2));
       cheeks(-6, 10, 18, 5);
       smile(-6, 16, 9, e.eating ? 0.9 : 0.2);
-      if (e.type === 'king') {
+      if (e.type === 'king' && !(e.boss > 0)) {
         g.fillStyle = rg(0, -44, 26, '#fff4a0', '#f2b01a'); g.strokeStyle = '#7a4a08'; g.lineWidth = 3;
         g.beginPath(); g.moveTo(-22, -28); g.lineTo(-24, -50); g.lineTo(-12, -40); g.lineTo(0, -56); g.lineTo(12, -40); g.lineTo(24, -50); g.lineTo(22, -28); g.closePath(); g.fill(); g.stroke();
         g.fillStyle = '#ff4a8a'; g.beginPath(); g.arc(0, -38, 4, 0, TAU); g.fill(); g.fillStyle = '#4ad6ff'; g.beginPath(); g.arc(-13, -34, 3, 0, TAU); g.arc(13, -34, 3, 0, TAU); g.fill();
       }
       if (e.type === 'hopper') { g.fillStyle = dark; g.beginPath(); g.ellipse(-20, 30, 10, 5, 0, 0, TAU); g.ellipse(20, 30, 10, 5, 0, 0, TAU); g.fill(); }
+      if (e.type === 'king' && (e.boss || 0) > 0) bossHat(e.boss);
+      if (e.type === 'bouncy') { g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 5; g.beginPath(); g.arc(0, 0, 26, -2.6, -0.5); g.stroke(); g.strokeStyle = 'rgba(80,120,255,0.55)'; g.beginPath(); g.arc(0, 4, 32, 0.4, 2.7); g.stroke(); }
+      if (e.type === 'mama') { g.fillStyle = '#ff7ab8'; g.strokeStyle = '#8a1a4a'; g.lineWidth = 2.5; g.beginPath(); g.ellipse(-12, -32, 11, 7, -0.4, 0, TAU); g.ellipse(12, -32, 11, 7, 0.4, 0, TAU); g.fill(); g.stroke(); g.beginPath(); g.arc(0, -32, 5, 0, TAU); g.fill(); g.stroke(); }
+      if (e.type === 'ice') { g.fillStyle = 'rgba(255,255,255,0.9)'; g.strokeStyle = '#3a7ab0'; g.lineWidth = 2; g.beginPath(); g.moveTo(-18, -26); g.lineTo(-12, -44); g.lineTo(-4, -30); g.lineTo(2, -50); g.lineTo(8, -30); g.lineTo(16, -42); g.lineTo(18, -26); g.closePath(); g.fill(); g.stroke(); }
+      if (e.type === 'gummy') { [['#ffe14a', -14, -14], ['#7ad6ff', 10, -20], ['#ffffff', 18, 2], ['#9de07a', -20, 6], ['#ffe14a', 4, 22]].forEach(([c, x, y]) => { g.fillStyle = c; g.save(); g.translate(x, y); g.rotate(x); g.fillRect(-4, -1.5, 8, 3); g.restore(); }); }
+      if (e.type === 'ghost') { g.fillStyle = 'rgba(120,120,200,0.3)'; g.beginPath(); g.arc(-6, 22, 8, 0, Math.PI); g.fill(); }
+      if (e.type === 'shield' && e.shield > 0) {
+        const k = e.shield / e.shieldMax;
+        g.save(); g.translate(-34, 4); g.rotate(-0.15);
+        g.fillStyle = rg(-4, -6, 34, '#c8ff9a', '#3f9f34'); g.strokeStyle = '#1f5f18'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(0, -38); g.quadraticCurveTo(-24, -8, 0, 36); g.quadraticCurveTo(22, -8, 0, -38); g.fill(); g.stroke();
+        g.strokeStyle = 'rgba(31,95,24,0.6)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, -34); g.lineTo(0, 32); g.stroke();
+        if (k < 0.5) { g.strokeStyle = '#1f3a10'; g.beginPath(); g.moveTo(-8, -10); g.lineTo(0, 0); g.lineTo(-6, 10); g.stroke(); }
+        g.restore();
+      }
     }
     if (slow) { g.fillStyle = 'rgba(255,255,255,0.9)'; g.save(); g.translate(26, -30); g.rotate(t); for (let i = 0; i < 3; i++) { g.rotate(Math.PI / 3); g.fillRect(-1.5, -7, 3, 14); } g.restore(); }
     g.restore();
   }
 
+  function bossHat(b) {
+    g.save();
+    if (b === 1) { // mushroom cap
+      g.fillStyle = rg(0, -40, 40, '#ff9a8a', '#d0302a'); g.strokeStyle = '#6a1010'; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(-40, -22); g.quadraticCurveTo(-36, -62, 0, -62); g.quadraticCurveTo(36, -62, 40, -22); g.quadraticCurveTo(0, -30, -40, -22); g.fill(); g.stroke();
+      g.fillStyle = '#fff'; [[-18, -42, 6], [8, -50, 5], [22, -34, 4]].forEach(([x, y, r]) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); });
+    } else if (b === 2) { // pumpkin helmet
+      g.fillStyle = rg(0, -44, 30, '#ffd090', '#f07a1a'); g.strokeStyle = '#6a2a04'; g.lineWidth = 3;
+      for (const [ox, w] of [[-12, 14], [12, 14], [0, 16]]) { g.beginPath(); g.ellipse(ox, -40, w, 16, 0, 0, TAU); g.fill(); g.stroke(); }
+      g.fillStyle = '#4f8a2a'; rr(-3, -62, 6, 9, 2); g.fill();
+    } else if (b === 3) { // snow hat
+      g.fillStyle = '#5aa8ff'; g.strokeStyle = '#1a3a7a'; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(-24, -26); g.quadraticCurveTo(-10, -70, 18, -58); g.lineTo(22, -26); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#fff'; rr(-28, -32, 54, 10, 5); g.fill(); g.beginPath(); g.arc(20, -60, 7, 0, TAU); g.fill();
+    } else if (b === 4) { // moon + stars
+      g.fillStyle = '#fff4a0'; g.strokeStyle = '#8a7a20'; g.lineWidth = 2.5;
+      g.beginPath(); g.arc(0, -48, 14, 0, TAU); g.fill(); g.stroke(); g.fillStyle = BOSS_LOOK[4][0]; g.beginPath(); g.arc(7, -52, 12, 0, TAU); g.fill();
+      g.fillStyle = '#fff'; for (const [x, y] of [[-26, -36], [24, -38]]) { g.save(); g.translate(x, y); g.rotate(t); star(5); g.restore(); }
+    } else if (b === 5) { // candy tiara
+      g.fillStyle = rg(0, -44, 26, '#fff', '#ff8ad0'); g.strokeStyle = '#8a1a5a'; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(-22, -28); g.lineTo(-18, -48); g.lineTo(-8, -38); g.lineTo(0, -54); g.lineTo(8, -38); g.lineTo(18, -48); g.lineTo(22, -28); g.closePath(); g.fill(); g.stroke();
+      g.fillStyle = '#7ad6ff'; g.beginPath(); g.arc(0, -42, 4, 0, TAU); g.fill();
+    }
+    g.restore();
+  }
   // ---------- Entities ----------
   function addPlant(type, row, col) {
     const d = PLANTS[type];
@@ -754,7 +824,11 @@
     const d = ENEMIES[type];
     const lvMul = type === 'king' ? 1 + (levelMul(level) - 1) * 0.6 : levelMul(level);
     const e = { type, row, x, hp: d.hp * lvMul * (small ? 0.5 : 1), maxHp: d.hp * lvMul * (small ? 0.5 : 1), armor: (d.armor || 0) * lvMul, eating: null, slowT: 0, flash: 0, seed: Math.random(), jumped: false, jump: 0, small, spawnT: 0, bram: 0 };
-    if (type === 'king') { e.summonT = 6; G.bossAlive = true; Sound.boss(); }
+    if (type === 'king') { e.summonT = 6; e.skillT = 5; e.boss = G.world; G.bossAlive = true; Sound.boss(); }
+    if (d.shield) e.shield = e.shieldMax = d.shield * lvMul;
+    if (d.balloon) { e.fly = true; e.balloon = d.balloon * lvMul; }
+    if (type === 'mama') { e.babyT = 5; e.babies = 0; }
+    e.lastHit = 0;
     enemies.push(e);
     return e;
   }
@@ -770,10 +844,24 @@
 
   function damage(e, amt, kind) {
     amt *= 1 + meta.upg.dmg * 0.15;
+    e.lastHit = G.time;
+    if (e.shield > 0 && !kind) { const a = Math.min(e.shield, amt); e.shield -= a; amt -= a; e.flash = 0.06; Sound.plink(); if (e.shield <= 0) { for (let i = 0; i < 8; i++) part(e.row, e.x - 0.2, { col: '#7fcf4a', sp: 3, size: 0.07 }); Sound.pop(); floatTxt(e.row, e.x, 'Leaf off!', '#e8ffd0'); } if (amt <= 0) return; }
+    if (e.fly) { e.balloon -= amt; e.flash = 0.06; if (e.balloon <= 0) popBalloon(e); return; }
     if (e.armor > 0) { const a = Math.min(e.armor, amt); e.armor -= a; amt -= a; if (e.armor <= 0) { for (let i = 0; i < 8; i++) part(e.row, e.x, { col: '#a86a2a', sp: 3, size: 0.07 }); Sound.pop(); } }
     e.hp -= amt; e.flash = 0.08;
     if (kind !== 'quiet') Sound.plink();
     if (e.hp <= 0 && !e.dead) kill(e);
+  }
+  function popBalloon(e) {
+    e.fly = false; e.jump = 0.5; Sound.pop(); floatTxt(e.row, e.x, 'Pop!', '#ffe0e0');
+    for (let i = 0; i < 10; i++) part(e.row, e.x, { col: i % 2 ? '#ff6a7a' : '#ffffff', sp: 3, size: 0.07, up: 3 });
+  }
+  // can this shot / blast touch the slime right now?
+  function hittable(e, kind) {
+    if (e.ghostT > 0) return false;
+    if (e.type === 'ghost' && e.x > 6.5) return false;
+    if (e.fly) return kind === 'kernel' || kind === 'star' || kind === 'needle' || kind === 'melon' || kind === 'blast';
+    return true;
   }
   function kill(e) {
     e.dead = true; G.killed++;
@@ -782,7 +870,7 @@
     for (let i = 0; i < 4; i++) part(e.row, e.x, { col: '#ffe14a', sp: 2.5, size: 0.09, star: true, up: 2.5 });
     Sound.pop();
     if (e.type === 'splitter' && !e.small) { addEnemy('zippy', e.row, e.x + 0.15, true); const z = addEnemy('zippy', e.row, e.x + 0.55, true); z.spawnT = 0.3; }
-    if (e.type === 'king') { G.bossAlive = false; shake = 0.6; Platform.happytime(); for (let i = 0; i < 4; i++) spawnDew(e.row, e.x, 25); showBanner('King Gloop defeated!'); for (let i = 0; i < 30; i++) part(e.row, e.x, { col: ['#ffe14a', '#ff8ad0', '#7ddc5a', '#5aa8ff'][i % 4], sp: 5, size: 0.1, star: i % 2 === 0, up: 3 }); }
+    if (e.type === 'king') { G.bossAlive = false; shake = 0.6; Platform.happytime(); for (let i = 0; i < 4; i++) spawnDew(e.row, e.x, 25); showBanner(BOSS_NAMES[e.boss || 0] + ' defeated!'); for (let i = 0; i < 30; i++) part(e.row, e.x, { col: ['#ffe14a', '#ff8ad0', '#7ddc5a', '#5aa8ff'][i % 4], sp: 5, size: 0.1, star: i % 2 === 0, up: 3 }); }
     else if (Math.random() < 0.12) spawnDew(e.row, e.x, 15);
   }
 
@@ -794,7 +882,7 @@
     while (G.spawnIdx < G.schedule.length && G.schedule[G.spawnIdx].t <= G.time) {
       const s = G.schedule[G.spawnIdx++];
       if (s.flag) { showBanner(s.flag); Sound.wave(); }
-      else addEnemy(s.type, s.row);
+      else { const e = addEnemy(s.type, s.row); if (s.boss != null) e.boss = s.boss; }
     }
     // sky dew
     G.skyT -= dt;
@@ -807,6 +895,7 @@
       p.kick = Math.max(0, p.kick - dt * 4); p.hurtT -= dt; p.pop = Math.max(0, p.pop - dt);
       if (p.hp <= 0) { plants.splice(i, 1); for (let k = 0; k < 10; k++) part(p.row, p.x, { col: '#5aa83a', sp: 2.5, size: 0.07 }); Sound.squish(); continue; }
       const d = PLANTS[p.type];
+      if (p.frozenT > 0) { p.frozenT -= dt; if (p.type !== 'bomb' && p.type !== 'chili') continue; }
       if (p.type === 'dewcap') { p.timer -= dt; if (p.timer <= 0) { p.timer = 10 / (1 + plv('dewcap') * 0.06); spawnDew(p.row, p.x, 25); Sound.tone(880, 0.1, 'sine', 0.12, 1320); } continue; }
       if (p.type === 'sunbloom') { p.timer -= dt; if (p.timer <= 0) { p.timer = 11 / (1 + plv('sunbloom') * 0.06); spawnDew(p.row, p.x, 50); Sound.tone(660, 0.12, 'sine', 0.14, 1320); } continue; }
       if (p.type === 'bomb') { p.fuse -= dt; if (p.fuse <= 0) { explode(p); plants.splice(i, 1); } continue; }
@@ -826,7 +915,7 @@
       if (p.type === 'onion') {
         p.timer -= dt; p.puff = Math.max(0, (p.puff || 0) - dt);
         if (p.timer <= 0) {
-          const near = enemies.filter(e => !e.dead && e.row === p.row && e.x - p.x > -0.15 && e.x - p.x < 1.6 && e.type !== 'king' && e.jump <= 0);
+          const near = enemies.filter(e => !e.dead && e.row === p.row && e.x - p.x > -0.15 && e.x - p.x < 1.6 && e.type !== 'king' && e.jump <= 0 && !e.fly);
           if (near.length) {
             p.timer = 3.5; p.puff = 0.8; p.kick = 1; Sound.noise(0.35, 0.15, 500, 0.7);
             for (const e of near) { e.x = Math.min(9.3, e.x + 1.2); e.eating = null; e.slowT = Math.max(e.slowT, 0.6); damage(e, 10 * pMul('onion'), 'quiet'); }
@@ -837,9 +926,9 @@
       }
       if (p.type === 'potato') {
         if (p.arm > 0) { p.arm -= dt; if (p.arm <= 0) { p.pop = 0.4; Sound.tone(520, 0.12, 'sine', 0.15, 880); } continue; }
-        if (enemies.some(e => !e.dead && e.row === p.row && Math.abs(e.x - p.x) < 0.7 && e.jump <= 0)) {
+        if (enemies.some(e => !e.dead && e.row === p.row && Math.abs(e.x - p.x) < 0.7 && e.jump <= 0 && !e.fly)) {
           Sound.boom(); shake = 0.25;
-          for (const e of enemies) if (!e.dead && e.row === p.row && Math.abs(e.x - p.x) <= 0.9) damage(e, (e.type === 'king' ? 900 : 700 * levelMul(level)) * pMul('potato'), 'quiet');
+          for (const e of enemies) if (!e.dead && !e.fly && e.row === p.row && Math.abs(e.x - p.x) <= 0.9) damage(e, (e.type === 'king' ? 900 : 700 * levelMul(level)) * pMul('potato'), 'quiet');
           for (let k = 0; k < 24; k++) part(p.row, p.x + rnd(-0.5, 0.5), { col: ['#e8c07a', '#a8783a', '#ffe14a', '#ffffff'][k % 4], sp: 3.2, size: rnd(0.05, 0.11), up: 2.2, star: k % 6 === 0 });
           floatTxt(p.row, p.x, 'POP!', '#fff0c0'); plants.splice(i, 1);
         }
@@ -848,7 +937,8 @@
       if (p.type === 'cabbage') continue;
       p.timer -= dt;
       if (p.timer <= 0) {
-        const target = enemies.find(e => !e.dead && (p.type === 'starfruit' ? Math.abs(e.row - p.row) <= 1 : e.row === p.row) && e.x > p.x - 0.1 && e.x < 9.4);
+        const sk = p.type === 'corn' ? 'kernel' : p.type === 'starfruit' ? 'star' : p.type === 'cactus' ? 'needle' : p.type === 'melon' ? 'melon' : p.type === 'tomato' ? 'tomato' : 'seed';
+        const target = enemies.find(e => !e.dead && (p.type === 'starfruit' ? Math.abs(e.row - p.row) <= 1 : e.row === p.row) && e.x > p.x - 0.1 && e.x < 9.4 && hittable(e, sk));
         if (target) {
           p.timer = d.rate; p.kick = 1;
           if (p.type === 'tomato' || p.type === 'melon') {
@@ -874,7 +964,7 @@
         s.t += dt; const k = s.t / s.dur; s.x = lerp(s.x0, s.x1, k);
         if (k >= 1) {
           const big = s.kind === 'melon';
-          for (const e of enemies) if (!e.dead) {
+          for (const e of enemies) if (!e.dead && hittable(e, s.kind)) {
             if (e.row === s.row && Math.abs(e.x - s.x1) < (big ? 1.0 : 0.75)) damage(e, s.dmg, 'quiet');
             else if (big && Math.abs(e.row - s.row) === 1 && Math.abs(e.x - s.x1) < 0.8) damage(e, s.dmg * 0.5, 'quiet');
           }
@@ -886,7 +976,7 @@
       }
       s.x += s.spd * dt;
       if (s.x > 9.8) { shots.splice(i, 1); continue; }
-      const e = enemies.find(e => !e.dead && e.row === s.row && Math.abs(e.x - s.x) < 0.28 && e.jump <= 0 && !(s.hit && s.hit.includes(e)));
+      const e = enemies.find(e => !e.dead && e.row === s.row && Math.abs(e.x - s.x) < 0.28 && (e.jump <= 0 || e.fly) && hittable(e, s.kind) && !(s.hit && s.hit.includes(e)));
       if (e && s.kind === 'needle') { damage(e, s.dmg); s.hit.push(e); part(s.row, s.x, { col: '#eaffd0', sp: 1.5, size: 0.04, life: 0.3 }); continue; }
       if (e) {
         damage(e, s.dmg);
@@ -904,10 +994,15 @@
       if (e.jump > 0) { e.jump -= dt; e.x -= dt * 1.4; continue; }
       // bramble prickles
       if (e.vr == null) e.vr = e.row; e.vr += (e.row - e.vr) * Math.min(1, dt * 6);
+      if (e.ghostT > 0) e.ghostT -= dt;
+      if (e.type === 'gummy' && G.time - e.lastHit > 2 && e.hp < e.maxHp) e.hp = Math.min(e.maxHp, e.hp + e.maxHp * 0.02 * dt);
+      if (e.type === 'mama' && (e.babies || 0) < 3) { e.babyT -= dt; if (e.babyT <= 0) { e.babyT = 8; e.babies++; const b = addEnemy('gloop', e.row, Math.min(9.4, e.x + 0.45), true); b.spawnT = 0.4; for (let j = 0; j < 6; j++) part(e.row, e.x + 0.3, { col: '#a8f0b0', sp: 2, size: 0.06 }); } }
+      if (e.type === 'king') bossSkill(e, dt);
+      if (e.fly) { e.x -= sp * dt; if (e.x < 5.5) popBalloon(e); if (e.x < -0.35) { e.x = -0.4; } else continue; }
       const br = plants.find(p => TRAPS[p.type] && p.row === e.row && Math.abs(p.x - e.x) < 0.55);
       if (br) { e.bram -= dt; if (e.bram <= 0) { e.bram = 0.5; damage(e, (br.type === 'kiwi' ? 32 : 14) * pMul(br.type), 'quiet'); part(e.row, e.x, { col: br.type === 'kiwi' ? '#9be04a' : '#f4f0d8', sp: 1.5, size: 0.04, life: 0.3 }); } }
       const food = plants.find(p => !TRAPS[p.type] && p.row === e.row && e.x - p.x < 0.62 && e.x - p.x > -0.1);
-      if (food && e.type === 'hopper' && !e.jumped && food.type !== 'bean') { e.jumped = true; e.jump = 0.7; Sound.tone(300, 0.2, 'sine', 0.2, 700); continue; }
+      if (food && food.type !== 'bean' && ((e.type === 'hopper' && !e.jumped) || (e.type === 'bouncy' && (e.jumpsN || 0) < 2))) { e.jumped = true; e.jumpsN = (e.jumpsN || 0) + 1; e.jump = 0.7; Sound.tone(300 + e.jumpsN * 80, 0.2, 'sine', 0.2, 700); continue; }
       if (food && food.type === 'garlic' && e.type !== 'king') {
         e.garlic = (e.garlic || 0) + dt;
         if (e.garlic > 0.7) {
@@ -923,14 +1018,12 @@
         e.eating = food; let bite = d.bite * dt * (e.slowT > 0 ? 0.5 : 1);
         if (food.shell > 0) { const a = Math.min(food.shell, bite); food.shell -= a; bite -= a; if (food.shell <= 0) { for (let j = 0; j < 10; j++) part(food.row, food.x, { col: '#ff9a2a', sp: 2.5, size: 0.07 }); Sound.pop(); } }
         food.hp -= bite; food.hurtT = 0.1; Sound.munch();
+        if (e.type === 'ice' && !(food.frozenT > 0) && Math.random() < dt * 0.8) { food.frozenT = 2.5; Sound.freeze(); for (let j = 0; j < 6; j++) part(food.row, food.x, { col: '#dff6ff', sp: 1.5, size: 0.05 }); }
         if (Math.random() < dt * 4) part(food.row, food.x, { col: '#7fd35a', sp: 1.5, size: 0.04, life: 0.4 });
       } else {
-        e.eating = null; e.x -= sp * dt;
+        e.eating = null; e.x -= sp * dt * (e.rollT > 0 ? 5 : 1);
       }
-      if (e.type === 'king') {
-        e.summonT -= dt;
-        if (e.summonT <= 0) { e.summonT = 9; const r = clamp(e.row + (Math.random() < 0.5 ? -1 : 1), 0, 4); addEnemy('gloop', r, Math.min(9.3, e.x + 0.2)); for (let j = 0; j < 10; j++) part(r, e.x, { col: '#c6e84a', sp: 3, size: 0.07 }); }
-      }
+
       if (e.x < -0.35) {
         e.dead = true; enemies.splice(i, 1); G.hearts--; shake = 0.4; Sound.ouch();
         for (let j = 0; j < 12; j++) part(e.row, 0, { col: '#ff5a7a', sp: 3, size: 0.07 });
@@ -965,16 +1058,41 @@
     if (!G.won && !G.lost && G.spawnIdx >= G.schedule.length && enemies.length === 0) win();
   }
 
+  // each world's boss has its own trick (all gentle: sleepy plants, frost, hiding, healing)
+  function bossSkill(e, dt) {
+    const b = e.boss || 0;
+    e.summonT -= dt; if (e.rollT > 0) e.rollT -= dt;
+    if (e.summonT <= 0) {
+      e.summonT = 9; const r = clamp(e.row + (Math.random() < 0.5 ? -1 : 1), 0, 4);
+      const k = (b > 0 && level >= (ENEMY_UNLOCK[BOSS_SUMMON[b]] || 1)) ? BOSS_SUMMON[b] : 'gloop';
+      addEnemy(k, r, Math.min(9.3, e.x + 0.2)); for (let j = 0; j < 10; j++) part(r, e.x, { col: BOSS_LOOK[b][0], sp: 3, size: 0.07 });
+    }
+    if (b === 0) return;
+    e.skillT -= dt; if (e.skillT > 0) return;
+    e.skillT = b === 5 ? 8 : 9;
+    const near = plants.filter(p => !TRAPS[p.type] && Math.abs(p.row - e.row) <= 2);
+    if (b === 1) { // sleepy spores
+      for (let i = 0; i < 2 && near.length; i++) { const p = near.splice(Math.floor(Math.random() * near.length), 1)[0]; p.frozenT = 2.5; floatTxt(p.row, p.x, 'zZz', '#e8d0ff'); for (let j = 0; j < 8; j++) part(p.row, p.x, { col: '#d8a8ff', sp: 1.5, size: 0.06, grav: -1 }); }
+      Sound.tone(500, 0.3, 'sine', 0.12, 250);
+    } else if (b === 2) { e.rollT = 1.2; floatTxt(e.row, e.x, 'Roll!', '#ffe0a0'); Sound.tone(150, 0.4, 'sawtooth', 0.1, 300); }
+    else if (b === 3) {
+      if (near.length) { const c = near[Math.floor(Math.random() * near.length)]; for (const p of plants) if (Math.abs(p.row - c.row) <= 1 && Math.abs(p.col - c.col) <= 1 && !TRAPS[p.type]) { p.frozenT = 3; for (let j = 0; j < 4; j++) part(p.row, p.x, { col: '#ffffff', sp: 1.5, size: 0.06 }); } Sound.freeze(); }
+    } else if (b === 4) { e.ghostT = 3; Sound.tone(900, 0.4, 'sine', 0.08, 400); }
+    else if (b === 5) {
+      for (const o of enemies) if (!o.dead && o !== e && Math.abs(o.row - e.row) <= 2 && Math.abs(o.x - e.x) < 3) { o.hp = Math.min(o.maxHp, o.hp + o.maxHp * 0.25); part(o.row, o.x, { col: '#ffb0e0', sp: 1, size: 0.07, star: true, grav: -1 }); }
+      floatTxt(e.row, e.x, 'Sweet!', '#ffd0f0'); Sound.tone(1200, 0.3, 'triangle', 0.1, 1600);
+    }
+  }
   function explode(p) {
     Sound.boom(); shake = 0.45;
-    for (const e of enemies) if (!e.dead && Math.abs(e.row - p.row) <= 1 && Math.abs(e.x - p.x) <= 1.5) damage(e, 1200 * pMul('bomb'), 'quiet');
+    for (const e of enemies) if (!e.dead && Math.abs(e.row - p.row) <= 1 && Math.abs(e.x - p.x) <= 1.5) { if (e.fly) popBalloon(e); damage(e, 1200 * pMul('bomb'), 'quiet'); }
     for (let i = 0; i < 40; i++) part(p.row + rnd(-1, 1), p.x + rnd(-1.2, 1.2), { col: ['#ff4a8a', '#ff8ab8', '#ffe14a', '#ffffff'][i % 4], sp: 4, size: rnd(0.06, 0.13), up: 2.5, star: i % 5 === 0 });
     floatTxt(p.row, p.x, 'SPLASH!', '#ffd2e6');
   }
 
   function chiliPuff(p) {
     Sound.boom(); shake = 0.35;
-    for (const e of enemies) if (!e.dead && e.row === p.row) damage(e, (e.type === 'king' ? 900 : 1300) * pMul('chili'), 'quiet');
+    for (const e of enemies) if (!e.dead && e.row === p.row) { if (e.fly) popBalloon(e); damage(e, (e.type === 'king' ? 900 : 1300) * pMul('chili'), 'quiet'); }
     for (let i = 0; i < 46; i++) part(p.row + rnd(-0.25, 0.25), rnd(0.2, 9.2), { col: ['#ff6a2a', '#ffb02a', '#ffe14a', '#ffffff'][i % 4], sp: 2.2, size: rnd(0.07, 0.14), up: 1.5, grav: -1, life: 0.9 });
     floatTxt(p.row, p.x + 1.5, 'SPICY!', '#ffe0a0');
   }
@@ -1377,12 +1495,17 @@
     txt('Level ' + L + ' • ' + Wd.name, W / 2, Math.max(28, H * 0.05), ts, '#fff6c0');
     // enemies of the level
     const en = enemiesOfLevel(L);
-    const es = Math.min(52, H * 0.065, (W - 40) / (en.length + 2));
+    const erows = (W - 30) / en.length - 8 < 34 ? 2 : 1, perRow = Math.ceil(en.length / erows);
+    const es = Math.min(52, H * 0.06, (W - 30) / perRow - 8);
     let y = Math.max(28, H * 0.05) + ts * 0.9;
     txt('Slimes coming:', W / 2, y + 4, Math.min(16, W * 0.035), '#fff', 'center', null, 800);
     y += 14;
-    en.forEach((k, i) => { const x = W / 2 + (i - (en.length - 1) / 2) * (es + 8); withCell(x, y + es * 0.55, es * 0.85, () => drawEnemy({ type: k, seed: i, eating: null, slowT: 0, flash: 0, jump: 0, armor: 100 })); });
-    y += es + 12;
+    for (let r = 0; r < erows; r++) {
+      const row = en.slice(r * perRow, (r + 1) * perRow);
+      row.forEach((k, i) => { const x = W / 2 + (i - (row.length - 1) / 2) * (es + 8); withCell(x, y + es * 0.55, es * 0.85, () => drawEnemy({ type: k, seed: i, eating: null, slowT: 0, flash: 0, jump: 0, armor: 100, shield: 1, shieldMax: 1, boss: worldOf(L), icon: true })); });
+      y += es + 4;
+    }
+    y += 8;
     // team slots
     const total = n + (squadTry ? 1 : 0);
     const ss = Math.min(58, H * 0.072, (W - 30) / total - 6);
@@ -1672,6 +1795,6 @@
     get state() { return state; }, WORLDS, NLEVELS, BOSS_LEVELS, setUpg: (n) => { for (const k in meta.upg) meta.upg[k] = n; }, daily, Ads, press: (id) => onButton(id), get buttons() { return buttons.map(b => b.id); }, get G() { return G; }, plants, enemies, meta, start: newLevel,
     place: (type, r, c) => { if (!plantAt(r, c)) return addPlant(type, r, c); }, spawn: (type, r, x) => addEnemy(type, r, x),
     setState, collectAll: () => drops.forEach(collectDrop), step: (n) => { for (let i = 0; i < n && state === 'play' && G && !G.lost && !G.won; i++) update(0.05); }, buy: (type, r, c) => { const d = PLANTS[type]; const ex = plantAt(r, c); if (G.dew >= d.cost && (!ex || (type === 'pumpkin' && SHELLABLE(ex)))) { G.dew -= d.cost; if (ex) putShell(ex); else addPlant(type, r, c); return true; } return false; },
-    startLevel, pMul, get bookSel() { return bookSel; }, get squad() { return { sel: squadSel, pool: squadPool, tryK: squadTry, L: squadL }; }, slotsFor, recommend, PLANTS, LATE_UNLOCK, plantsForLevel
+    startLevel, pMul, ENEMIES, setBoss: (e, b) => { e.boss = b; }, get bookSel() { return bookSel; }, get squad() { return { sel: squadSel, pool: squadPool, tryK: squadTry, L: squadL }; }, slotsFor, recommend, PLANTS, LATE_UNLOCK, plantsForLevel
   };
 })();
