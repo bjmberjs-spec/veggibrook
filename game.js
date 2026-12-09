@@ -127,10 +127,14 @@
     frost:   { name: 'Frost Mint',    cost: 150, cd: 7,  hp: 70,  desc: 'Slows slimes', rate: 1.6, dmg: 16 },
     tomato:  { name: 'Tomato Lobber', cost: 175, cd: 8,  hp: 70,  desc: 'Splash over walls', rate: 2.4, dmg: 34 },
     corn:    { name: 'Corn Popper',   cost: 225, cd: 8,  hp: 80,  desc: 'Super fast kernels', rate: 0.62, dmg: 17 },
-    bramble: { name: 'Bramble Mat',   cost: 100, cd: 10, hp: 1,   desc: 'Prickles walkers' }
+    bramble: { name: 'Bramble Mat',   cost: 100, cd: 10, hp: 1,   desc: 'Prickles walkers' },
+    peatwin: { name: 'Pea Twins',     cost: 200, cd: 7,  hp: 75,  desc: 'Two seeds at once', rate: 1.45, dmg: 20 },
+    potato:  { name: 'Potato Mine',   cost: 25,  cd: 20, hp: 60,  desc: 'Wakes up, then POP!' }
   };
   const UNLOCK_ORDER = ['dewcap', 'carrot', 'cabbage', 'bomb', 'frost', 'tomato', 'corn', 'bramble'];
-  const plantsForLevel = (L) => UNLOCK_ORDER.slice(0, Math.min(UNLOCK_ORDER.length, L + 1));
+  // later defenders open with new worlds (world 1 stays exactly as before)
+  const LATE_UNLOCK = [['peatwin', 21], ['potato', 36]];
+  const plantsForLevel = (L) => UNLOCK_ORDER.slice(0, Math.min(UNLOCK_ORDER.length, L + 1)).concat(LATE_UNLOCK.filter(([k, at]) => L >= at).map(([k]) => k));
 
   const ENEMIES = {
     gloop:    { hp: 190, spd: 0.24, bite: 38, r: 0.36, col: '#7ddc5a', dark: '#2f7a2a' },
@@ -192,6 +196,7 @@
       bannerT: 0, banner: '', help: L === 1 ? 0 : -1, killed: 0, bossAlive: false, world: worldOf(L)
     };
     if (bgWorld !== G.world) { bgWorld = G.world; bgCache = null; }
+    layout();
     G.total = G.schedule.length;
     sel = null; speed = 1; paused = false;
     setState('play');
@@ -261,7 +266,8 @@
       L.dewX = pad; L.dewY = top / 2;
     } else {
       const top = clamp(H * 0.075, 48, 74);
-      const cols = 5, rows = 2;
+      const nC = (G && G.avail ? G.avail.length : 8) + 1;
+      const cols = Math.max(5, Math.ceil(nC / 2)), rows = 2;
       const cw = Math.min((W - pad * 2) / cols - 6, 80);
       const chh = cw * 0.98;
       const bottom = rows * (chh + 6) + pad * 1.5;
@@ -426,6 +432,39 @@
         else { eyes(0, 22, 7, 4.5, blink, 0); }
         break;
       }
+      case 'peatwin': {
+        g.fillStyle = '#4fbf3a'; g.strokeStyle = '#1f5f18'; g.lineWidth = 3;
+        g.beginPath(); g.moveTo(0, 38); g.quadraticCurveTo(-4, 10, 0, -6); g.stroke();
+        g.beginPath(); g.ellipse(-16, 30, 16, 6, -0.3, 0, TAU); g.fill(); g.stroke(); g.beginPath(); g.ellipse(16, 30, 16, 6, 0.3, 0, TAU); g.fill(); g.stroke();
+        for (const [ox, oy, ph] of [[-15, -10, 0], [15, -18, 1.7]]) {
+          g.save(); g.translate(ox, oy + Math.sin(tt * 3 + ph) * 2);
+          g.fillStyle = rg(-4, -6, 26, '#d8ffa0', '#58b830'); g.strokeStyle = '#1f5f18'; g.lineWidth = 3.2;
+          g.beginPath(); g.arc(0, 0, 19, 0, TAU); g.fill(); g.stroke();
+          g.fillStyle = '#3f9f2a'; g.beginPath(); g.ellipse(17, -2, 7, 6, 0, 0, TAU); g.fill(); g.stroke();
+          g.fillStyle = '#1f5f18'; g.beginPath(); g.arc(19, -2, 3, 0, TAU); g.fill();
+          eyes(-3, -4, 6, 4.5, blink, 0.6); cheeks(-3, 4, 9, 3); smile(-3, 7, 5, sq > 0.2 ? 0.9 : 0);
+          g.restore();
+        }
+        break;
+      }
+      case 'potato': {
+        const armed = !p || p.arm <= 0;
+        g.fillStyle = 'rgba(110,70,30,0.45)'; g.beginPath(); g.ellipse(0, 30, 38, 10, 0, 0, TAU); g.fill();
+        const up = armed ? 0 : 14;
+        g.translate(0, up);
+        g.fillStyle = rg(-6, -2, 36, '#f6d89a', '#b8843e'); g.strokeStyle = '#5a3a14'; g.lineWidth = 3.5;
+        g.beginPath(); g.ellipse(0, 10, 30, 22, 0, 0, TAU); g.fill(); g.stroke();
+        g.fillStyle = 'rgba(90,58,20,0.35)'; [[-14, 14], [12, 18], [4, 4]].forEach(([x, y]) => { g.beginPath(); g.arc(x, y, 2.6, 0, TAU); g.fill(); });
+        if (armed) {
+          g.strokeStyle = '#5a3a14'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(0, -12); g.lineTo(0, -26); g.stroke();
+          g.fillStyle = Math.floor(tt * 3) % 2 ? '#ff4a4a' : '#ffb0b0'; g.beginPath(); g.arc(0, -28, 5, 0, TAU); g.fill();
+          eyes(0, 6, 8, 6, blink, 0.2); cheeks(0, 16, 13, 4); smile(0, 20, 7, 0.6);
+        } else {
+          g.strokeStyle = '#5a3a14'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(-12, 6); g.lineTo(-4, 6); g.moveTo(4, 6); g.lineTo(12, 6); g.stroke();
+          txt('z', 22, -8 - (tt * 10 % 8), 14, '#fff', 'center', null, 800);
+        }
+        break;
+      }
       case 'shovel': {
         g.rotate(-0.6);
         g.fillStyle = '#c98a4a'; g.strokeStyle = '#5a3a18'; g.lineWidth = 3; rr(-5, -40, 10, 46, 4); g.fill(); g.stroke();
@@ -497,7 +536,7 @@
   function addPlant(type, row, col) {
     const d = PLANTS[type];
     const hp = Math.round(d.hp * (1 + meta.upg.hp * 0.2));
-    const p = { type, row, col, x: col + 0.5, hp, maxHp: hp, timer: type === 'dewcap' ? 3.5 : rnd(0.2, 0.6), kick: 0, hurtT: 0, seed: Math.random(), pop: 0.4, fuse: type === 'bomb' ? 0.9 : -1 };
+    const p = { type, row, col, x: col + 0.5, hp, maxHp: hp, timer: type === 'dewcap' ? 3.5 : rnd(0.2, 0.6), kick: 0, hurtT: 0, seed: Math.random(), pop: 0.4, fuse: type === 'bomb' ? 0.9 : -1, arm: type === 'potato' ? 9 : 0 };
     plants.push(p);
     for (let i = 0; i < 10; i++) part(row, col + 0.5, { col: i % 2 ? '#7a5a2a' : '#5aa83a', sp: 2.2, life: 0.6, size: 0.06, grav: 6 });
     return p;
@@ -563,6 +602,16 @@
       if (p.type === 'dewcap') { p.timer -= dt; if (p.timer <= 0) { p.timer = 10; spawnDew(p.row, p.x, 25); Sound.tone(880, 0.1, 'sine', 0.12, 1320); } continue; }
       if (p.type === 'bomb') { p.fuse -= dt; if (p.fuse <= 0) { explode(p); plants.splice(i, 1); } continue; }
       if (p.type === 'bramble') { continue; }
+      if (p.type === 'potato') {
+        if (p.arm > 0) { p.arm -= dt; if (p.arm <= 0) { p.pop = 0.4; Sound.tone(520, 0.12, 'sine', 0.15, 880); } continue; }
+        if (enemies.some(e => !e.dead && e.row === p.row && Math.abs(e.x - p.x) < 0.7 && e.jump <= 0)) {
+          Sound.boom(); shake = 0.25;
+          for (const e of enemies) if (!e.dead && e.row === p.row && Math.abs(e.x - p.x) <= 0.9) damage(e, e.type === 'king' ? 900 : 700 * levelMul(level), 'quiet');
+          for (let k = 0; k < 24; k++) part(p.row, p.x + rnd(-0.5, 0.5), { col: ['#e8c07a', '#a8783a', '#ffe14a', '#ffffff'][k % 4], sp: 3.2, size: rnd(0.05, 0.11), up: 2.2, star: k % 6 === 0 });
+          floatTxt(p.row, p.x, 'POP!', '#fff0c0'); plants.splice(i, 1);
+        }
+        continue;
+      }
       if (p.type === 'cabbage') continue;
       p.timer -= dt;
       if (p.timer <= 0) {
@@ -574,6 +623,7 @@
             shots.push({ kind: 'tomato', row: p.row, x: p.x, x0: p.x, x1: Math.max(p.x + 0.3, tx), t: 0, dur: 0.9, dmg: d.dmg }); Sound.lob();
           } else {
             shots.push({ kind: p.type === 'frost' ? 'mint' : p.type === 'corn' ? 'kernel' : 'seed', row: p.row, x: p.x + 0.3, dmg: d.dmg, spd: p.type === 'corn' ? 8 : 6.5 });
+            if (p.type === 'peatwin') shots.push({ kind: 'seed', row: p.row, x: p.x + 0.02, dmg: d.dmg, spd: 6.5 });
             Sound.shoot();
           }
         } else p.timer = 0.15;
@@ -682,7 +732,7 @@
     meta.stars[level - 1] = Math.max(meta.stars[level - 1] || 0, stars);
     const firstClear = meta.unlocked === level;
     if (meta.unlocked === level && level < NLEVELS) meta.unlocked = level + 1;
-    G.newPlant = firstClear && level < UNLOCK_ORDER.length - 1 ? UNLOCK_ORDER[level + 1] : null;
+    G.newPlant = firstClear && level < NLEVELS ? (plantsForLevel(level + 1).find(k => !plantsForLevel(level).includes(k)) || null) : null;
     meta.save();
     setTimeout(() => setState('win'), 900);
   }
