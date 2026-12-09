@@ -40,6 +40,22 @@
   };
   Platform.init();
 
+  // ---------- Ads (rewarded + interstitial), one config for all placements ----------
+  const Ads = window.Ads || { rewarded: () => Promise.resolve(false), interstitial: () => Promise.resolve(), canShow: () => false, cooldownLeft: () => 0, configure() {} };
+  Ads.configure({
+    noAdsFirstSec: 90, interstitialGapSec: 180,
+    placements: {
+      win_x2:         { on: true },                                  // x2 coins after a won level
+      continue:       { on: true },                                  // second chance after losing (once per level)
+      shop_coins:     { on: true, cooldownSec: 300, dailyLimit: 12 }, // free coins in the shop
+      daily_x2:       { on: true, dailyLimit: 1 },                   // double the daily gift
+      between_levels: { on: true }                                   // interstitial, only between levels
+    }
+  });
+  Ads.onPause = () => { Platform.adPlaying = true; Platform.adMute = true; Sound.apply(); };
+  Ads.onResume = () => { Platform.adPlaying = false; Platform.adMute = false; Sound.apply(); lastT = performance.now(); };
+  Ads.onMessage = (m) => showToast(m);
+
   const store = {
     get(k, d) { try { const v = localStorage.getItem('veggibrook_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem('veggibrook_' + k, JSON.stringify(v)); } catch (e) {} }
@@ -141,6 +157,11 @@
     { id: 'cd',  name: 'Quick Sprout', desc: '-10% planting cooldown' }
   ];
   const upCost = (lv) => 80 + lv * 70;
+  const todayStr = () => new Date().toISOString().slice(0, 10);
+  const daily = store.get('daily', { day: '', claimed: false, doubled: false });
+  if (daily.day !== todayStr()) { daily.day = todayStr(); daily.claimed = false; daily.doubled = false; }
+  const dailyAmount = () => 60 + meta.unlocked * 10;
+  const shopAdAmount = () => 50 + meta.unlocked * 15;
   const MAXUP = 5;
 
   // ---------- Game state ----------
@@ -652,8 +673,13 @@
     if (G.lost) return; G.lost = true; Sound.lose(); deathCount++;
     setTimeout(() => {
       setState('lose');
-      if (deathCount % 2 === 0) { paused = true; Platform.midgame(() => { paused = false; }); }
     }, 700);
+  }
+
+  function continueLevel() {
+    G.continued = true; G.lost = false; G.hearts = 1;
+    for (let i = enemies.length - 1; i >= 0; i--) { const e = enemies[i]; if (e.x < 4 && e.type !== 'king') { for (let k = 0; k < 6; k++) part(e.row, e.x, { col: '#bff3ff', sp: 2, size: 0.06 }); enemies.splice(i, 1); } else if (e.x < 4) e.x = 4; }
+    G.dew += 100; setState('play'); showBanner('Second chance!'); Sound.win();
   }
 
   // ---------- Background (cached) ----------
@@ -795,6 +821,12 @@
     g.strokeStyle = 'rgba(255,255,255,0.7)'; g.lineWidth = 2; g.stroke();
     g.save(); g.translate(x, y); draw(r); g.restore();
   }
+  // Rewarded-ad button: violet with ▶, gray "ready in m:ss" during cooldown, hidden when ads are off
+  function adButton(id, placement, x, y, w, h, label) {
+    if (Ads.canShow(placement)) { button(id, x, y, w, h, label, { color: ['#c9a8ff', '#7a4ee0'], stroke: '#2e1470', ts: 'rgba(40,10,90,0.9)', fs: Math.min(h * 0.42, 22) }); return; }
+    const cd = Ads.cooldownLeft ? Ads.cooldownLeft(placement) : 0;
+    if (cd > 0) { g.fillStyle = 'rgba(0,0,0,0.25)'; rr(x, y, w, h, h * 0.3); g.fill(); txt('▶ ready in ' + Math.floor(cd / 60) + ':' + String(cd % 60).padStart(2, '0'), x + w / 2, y + h / 2, Math.min(h * 0.36, 18), '#fff', 'center', null, 800); }
+  }
   function drawMuteIcon(r) {
     g.fillStyle = '#fff'; g.beginPath(); g.moveTo(-r * 0.45, -r * 0.18); g.lineTo(-r * 0.2, -r * 0.18); g.lineTo(r * 0.12, -r * 0.45); g.lineTo(r * 0.12, r * 0.45); g.lineTo(-r * 0.2, r * 0.18); g.lineTo(-r * 0.45, r * 0.18); g.closePath(); g.fill();
     if (Sound.muted) { g.strokeStyle = '#ff6a6a'; g.lineWidth = 3; g.beginPath(); g.moveTo(-r * 0.5, -r * 0.5); g.lineTo(r * 0.5, r * 0.5); g.stroke(); }
@@ -926,6 +958,9 @@
     by += bh * 1.25;
     button('levels', bx, by, bw * 0.48, bh * 0.8, 'LEVELS', { color: ['#9de07a', '#4caf3a'], stroke: '#1f5f18', ts: 'rgba(20,70,10,0.9)', fs: bh * 0.3 });
     button('shop', bx + bw * 0.52, by, bw * 0.48, bh * 0.8, 'UPGRADES', { color: ['#9fd8ff', '#3a8ad6'], stroke: '#123a6a', ts: 'rgba(10,30,70,0.9)', fs: bh * 0.3 });
+    by += bh * 0.8 + bh * 0.3;
+    if (!daily.claimed) button('daily', bx, by, bw, bh * 0.75, '🎁  Daily gift +' + dailyAmount(), { color: ['#ffd0f0', '#e060b0'], stroke: '#6a1050', ts: 'rgba(90,10,60,0.9)', fs: bh * 0.28 });
+    else if (!daily.doubled) adButton('ad_daily', 'daily_x2', bx, by, bw, bh * 0.75, '▶  Daily gift x2  +' + dailyAmount());
     const r = 22; iconBtn('mute', W - 16 - r, 16 + r, r, drawMuteIcon);
     coinsLabel(16, 16);
   }
@@ -970,26 +1005,29 @@
       if (lv >= MAXUP) txt('MAX', x + w - bw / 2 - 14, y + h / 2, h * 0.28, '#4caf3a', 'center', null);
       else { const c = upCost(lv); button('up_' + u.id, x + w - bw - 14, y + h * 0.2, bw, h * 0.6, '● ' + c, { color: meta.coins >= c ? ['#ffe36a', '#ffb020'] : ['#cccccc', '#999999'], fs: h * 0.24 }); }
     });
+    adButton('ad_shop', 'shop_coins', W / 2 - Math.min(150, W * 0.4), H * 0.17 + 4 * (h + 12) + 4, Math.min(300, W * 0.8), 50, '▶  Free coins +' + shopAdAmount());
     button('back', W / 2 - 80, H - 76, 160, 54, 'BACK', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: 22 });
   }
   function renderEnd() {
     renderGame(); overlay(0.55);
     buttons = [];
     const won = state === 'win';
-    const pw = Math.min(W * 0.88, 460), ph = Math.min(H * 0.8, 420), px = (W - pw) / 2, py = (H - ph) / 2;
+    const pw = Math.min(W * 0.88, 460), ph = Math.min(H * 0.88, 500), px = (W - pw) / 2, py = (H - ph) / 2;
     g.fillStyle = 'rgba(255,250,230,0.96)'; rr(px, py, pw, ph, 24); g.fill(); g.strokeStyle = '#8a5208'; g.lineWidth = 4; g.stroke();
     txt(won ? 'Garden saved!' : 'The slimes got in!', W / 2, py + ph * 0.12, Math.min(34, pw * 0.08), won ? '#4caf3a' : '#d64a4a', 'center', 'rgba(255,255,255,0.9)');
     if (won) {
       for (let k = 0; k < 3; k++) { g.save(); g.translate(W / 2 + (k - 1) * 56, py + ph * 0.28 + (k === 1 ? -8 : 0)); g.fillStyle = k < G.stars ? '#ffe14a' : 'rgba(0,0,0,0.15)'; g.strokeStyle = '#8a5208'; g.lineWidth = 3; star(24); g.stroke(); g.restore(); }
-      txt('+' + G.reward + ' coins', W / 2, py + ph * 0.42, 22, '#a86a08', 'center', null);
+      txt('+' + (G.doubled ? G.reward * 2 : G.reward) + ' coins' + (G.doubled ? '  (x2!)' : ''), W / 2, py + ph * 0.38, 22, '#a86a08', 'center', null);
+      if (!G.doubled) adButton('ad_win', 'win_x2', W / 2 - pw * 0.32, py + ph * 0.44, pw * 0.64, 44, '▶  x2  +' + G.reward);
       if (G.newPlant) {
-        txt('New veggie unlocked!', W / 2, py + ph * 0.52, 18, '#4a3008', 'center', null, 800);
-        withCell(W / 2, py + ph * 0.64, Math.min(80, ph * 0.18), () => drawPlant(G.newPlant, null, true));
-        txt(PLANTS[G.newPlant].name + ' — ' + PLANTS[G.newPlant].desc, W / 2, py + ph * 0.75, 15, '#7a5a28', 'center', null, 700);
-      } else if (level >= NLEVELS) txt('You beat every level! Amazing!', W / 2, py + ph * 0.6, 18, '#4a3008', 'center', null, 800);
+        txt('New veggie unlocked!', W / 2, py + ph * 0.59, 18, '#4a3008', 'center', null, 800);
+        withCell(W / 2, py + ph * 0.69, Math.min(70, ph * 0.15), () => drawPlant(G.newPlant, null, true));
+        txt(PLANTS[G.newPlant].name + ' — ' + PLANTS[G.newPlant].desc, W / 2, py + ph * 0.79, 15, '#7a5a28', 'center', null, 700);
+      } else if (level >= NLEVELS) txt('You beat every level! Amazing!', W / 2, py + ph * 0.66, 18, '#4a3008', 'center', null, 800);
     } else {
       withCell(W / 2, py + ph * 0.38, Math.min(110, ph * 0.26), () => drawEnemy({ type: 'gloop', seed: 1, eating: { }, slowT: 0, flash: 0, jump: 0, armor: 0 }));
       txt('Try planting more Carrot Blasters early!', W / 2, py + ph * 0.6, 16, '#7a5a28', 'center', null, 700);
+      if (!G.continued) adButton('ad_continue', 'continue', W / 2 - pw * 0.36, py + ph * 0.68, pw * 0.72, 48, '▶  Keep going! +1 ♥');
     }
     const bw = pw * 0.42, bh = 56;
     if (won && level < NLEVELS) button('next', W / 2 - bw - 6, py + ph - bh - 22, bw, bh, 'NEXT');
@@ -1054,8 +1092,14 @@
     if (id.startsWith('up_')) { const u = id.slice(3), lv = meta.upg[u], c = upCost(lv); if (lv < MAXUP && meta.coins >= c) { meta.coins -= c; meta.upg[u]++; meta.save(); Sound.win(); } else Sound.deny(); return; }
     if (id === 'pause') { setState('pause'); return; }
     if (id === 'resume') { setState('play'); return; }
-    if (id === 'restart' || id === 'retry') { newLevel(level); return; }
-    if (id === 'next') { newLevel(Math.min(level + 1, NLEVELS)); return; }
+    if (id === 'restart') { newLevel(level); return; }
+    if (id === 'retry') { Ads.interstitial('between_levels').then(() => newLevel(level)); return; }
+    if (id === 'next') { Ads.interstitial('between_levels').then(() => newLevel(Math.min(level + 1, NLEVELS))); return; }
+    if (id === 'daily') { if (!daily.claimed) { daily.claimed = true; meta.coins += dailyAmount(); meta.save(); store.set('daily', daily); Sound.win(); showToast('+' + dailyAmount() + ' coins!'); } return; }
+    if (id === 'ad_daily') { Ads.rewarded('daily_x2').then(ok => { if (ok) { daily.doubled = true; meta.coins += dailyAmount(); meta.save(); store.set('daily', daily); Sound.win(); showToast('+' + dailyAmount() + ' bonus coins!'); } }); return; }
+    if (id === 'ad_shop') { Ads.rewarded('shop_coins').then(ok => { if (ok) { const a = shopAdAmount(); meta.coins += a; meta.save(); Sound.win(); showToast('+' + a + ' coins!'); } }); return; }
+    if (id === 'ad_win') { if (G && !G.doubled) Ads.rewarded('win_x2').then(ok => { if (ok && !G.doubled) { G.doubled = true; meta.coins += G.reward; meta.save(); Sound.win(); } }); return; }
+    if (id === 'ad_continue') { if (G && G.lost && !G.continued) Ads.rewarded('continue').then(ok => { if (ok) continueLevel(); }); return; }
     if (id === 'speed') { speed = speed === 1 ? 2 : 1; return; }
   }
   window.addEventListener('keydown', (e) => {
@@ -1087,6 +1131,7 @@
     else if (state === 'shop') renderShop();
     else if (state === 'win' || state === 'lose') renderEnd();
     else if (state === 'pause') renderPause();
+    if (toast && state !== 'play') { g.globalAlpha = clamp(toast.t, 0, 1); g.fillStyle = 'rgba(20,40,20,0.7)'; rr(W / 2 - 170, H * 0.5 - 22, 340, 44, 22); g.fill(); txt(toast.txt, W / 2, H * 0.5, 18, '#fff'); g.globalAlpha = 1; }
     requestAnimationFrame(frame);
   }
   resize();
@@ -1095,7 +1140,7 @@
 
   // test hooks (harmless)
   window.__vb = {
-    get state() { return state; }, get G() { return G; }, plants, enemies, meta, start: newLevel,
+    get state() { return state; }, daily, Ads, press: (id) => onButton(id), get buttons() { return buttons.map(b => b.id); }, get G() { return G; }, plants, enemies, meta, start: newLevel,
     place: (type, r, c) => { if (!plantAt(r, c)) return addPlant(type, r, c); }, spawn: (type, r, x) => addEnemy(type, r, x),
     setState, collectAll: () => drops.forEach(collectDrop), step: (n) => { for (let i = 0; i < n && state === 'play' && G && !G.lost && !G.won; i++) update(0.05); }, buy: (type, r, c) => { const d = PLANTS[type]; if (G.dew >= d.cost && !plantAt(r, c)) { G.dew -= d.cost; addPlant(type, r, c); return true; } return false; }
   };
