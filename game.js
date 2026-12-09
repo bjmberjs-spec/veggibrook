@@ -141,8 +141,19 @@
     king:     { hp: 3200, spd: 0.11, bite: 110, r: 0.62, col: '#c6e84a', dark: '#5f7a12' }
   };
   const ENEMY_UNLOCK = { gloop: 1, beetle: 2, zippy: 3, hopper: 4, splitter: 5 };
-  const NLEVELS = 12;
-  const BOSS_LEVELS = [6, 9, 12];
+  const NLEVELS = 101;
+  // 6 worlds; a boss every 10 levels (+ an early intro boss on 6), grand finale on 101
+  const WORLDS = [
+    { name: 'Sunny Patch',       from: 1,  to: 20,  sky: ['#8fdc6a', '#4e9f3e'], lawn: ['#7fd05a', '#6fc24c'], edge: '#2f6f28', path: '#c89a5e', tint: null,                      dew: 1 },
+    { name: 'Mushroom Woods',    from: 21, to: 35,  sky: ['#7cc79a', '#2f7a5a'], lawn: ['#74c47a', '#62b36a'], edge: '#1f5a3a', path: '#a8805a', tint: 'rgba(40,80,90,0.10)',  dew: 1 },
+    { name: 'Pumpkin Fields',    from: 36, to: 50,  sky: ['#f0d27a', '#c08a3a'], lawn: ['#a8d05a', '#98c04c'], edge: '#6a5a20', path: '#d09a5a', tint: 'rgba(255,170,60,0.10)', dew: 1 },
+    { name: 'Frosty Orchard',    from: 51, to: 65,  sky: ['#d8f0ff', '#8ab8d8'], lawn: ['#bfe6d0', '#acd8c0'], edge: '#4a7a8a', path: '#c8d8e8', tint: 'rgba(200,230,255,0.12)', dew: 1.25 },
+    { name: 'Night Garden',      from: 66, to: 85,  sky: ['#3a4a8a', '#1a2050'], lawn: ['#5aa05a', '#4c904c'], edge: '#1a3a2a', path: '#7a6a5a', tint: 'rgba(20,20,80,0.22)',  dew: 1.45 },
+    { name: 'Candy Greenhouse',  from: 86, to: 101, sky: ['#ffd0ec', '#d890c8'], lawn: ['#a8e8a0', '#98d890'], edge: '#7a3a6a', path: '#f0b8d8', tint: 'rgba(255,190,230,0.10)', dew: 1.1 }
+  ];
+  const worldOf = (L) => WORLDS.findIndex(w => L >= w.from && L <= w.to);
+  const BOSS_LEVELS = Array.from({ length: NLEVELS }, (_, i) => i + 1).filter(L => L === 6 || L % 10 === 0 || L === NLEVELS);
+  const levelMul = (L) => L <= 12 ? 1 + (L - 1) * 0.07 : 1.77 + (L - 12) * 0.025;
 
   // ---------- Meta progress ----------
   const meta = {
@@ -150,6 +161,7 @@
     upg: store.get('upg', { dew: 0, dmg: 0, hp: 0, cd: 0 }), seenHelp: store.get('help', false),
     save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); }
   };
+  if (meta.unlocked === 12 && (meta.stars[11] || 0) > 0) { meta.unlocked = 13; meta.save(); } // migration from the 12-level version
   const UPGRADES = [
     { id: 'dew', name: 'Morning Dew', desc: '+25 starting dew' },
     { id: 'dmg', name: 'Sharp Seeds', desc: '+15% veggie damage' },
@@ -162,14 +174,14 @@
   if (daily.day !== todayStr()) { daily.day = todayStr(); daily.claimed = false; daily.doubled = false; }
   const dailyAmount = () => 60 + meta.unlocked * 10;
   const shopAdAmount = () => 50 + meta.unlocked * 15;
-  const MAXUP = 5;
+  const MAXUP = 10;
 
   // ---------- Game state ----------
   let state = 'menu';
   let level = 1, G = null, sel = null, speed = 1, t = 0, paused = false;
   const plants = [], enemies = [], shots = [], drops = [], parts = [], floats = [];
   let cards = [], buttons = [], lay = null, toast = null, shake = 0, menuT = 0;
-  let deathCount = 0;
+  let deathCount = 0, levelPage = 0;
 
   function newLevel(L) {
     level = L; plants.length = 0; enemies.length = 0; shots.length = 0; drops.length = 0; parts.length = 0; floats.length = 0;
@@ -177,21 +189,25 @@
     G = {
       dew: 50 + meta.upg.dew * 25 + (L === 1 ? 100 : L <= 3 ? 25 : 0), hearts: 3, time: 0, spawnIdx: 0, schedule: buildSchedule(L),
       cds: Object.fromEntries(avail.map(k => [k, 0])), avail, skyT: 6, won: false, lost: false, endT: 0,
-      bannerT: 0, banner: '', help: L === 1 ? 0 : -1, killed: 0, bossAlive: false
+      bannerT: 0, banner: '', help: L === 1 ? 0 : -1, killed: 0, bossAlive: false, world: worldOf(L)
     };
+    if (bgWorld !== G.world) { bgWorld = G.world; bgCache = null; }
     G.total = G.schedule.length;
     sel = null; speed = 1; paused = false;
     setState('play');
     Platform.gameplayStart();
-    showBanner(L === 1 ? 'Protect the garden!' : 'Level ' + L);
+    showBanner(L === 1 ? 'Protect the garden!' : L === WORLDS[G.world].from ? WORLDS[G.world].name + '!' : 'Level ' + L);
   }
 
   function buildSchedule(L) {
+    const rand = mulberry(L * 7919 + 13);
+    const Math = { random: rand, floor: (x) => globalThis.Math.floor(x), min: globalThis.Math.min, max: globalThis.Math.max };
+    const rnd = (a, b) => a + rand() * (b - a);
     const types = Object.keys(ENEMY_UNLOCK).filter(k => ENEMY_UNLOCK[k] <= L);
     const lanes = L === 1 ? [1, 2, 3] : [0, 1, 2, 3, 4];
     const list = [];
     let tm = L === 1 ? 32 : 22;
-    const n = 7 + L * 3;
+    const n = 7 + Math.min(L, 12) * 3 + Math.floor(Math.max(0, L - 12) * 0.25);
     for (let i = 0; i < n; i++) {
       const frac = i / n;
       let type = 'gloop';
@@ -200,15 +216,16 @@
       tm += lerp(L === 1 ? 14 : 10, L === 1 ? 7 : 4, frac) * rnd(0.8, 1.2);
       if (L >= 3 && i === Math.floor(n / 2)) { // mid wave
         list.push({ t: tm, flag: 'A big wave is coming!' });
-        for (let k = 0; k < 3 + Math.floor(L / 2); k++) list.push({ t: tm + 3 + k * 0.9, type: k % 3 === 0 ? (types[types.length - 1]) : 'gloop', row: lanes[Math.floor(Math.random() * lanes.length)] });
+        for (let k = 0; k < 3 + Math.floor(Math.min(L, 12) / 2) + Math.floor(Math.max(0, L - 12) / 15); k++) list.push({ t: tm + 3 + k * 0.9, type: k % 3 === 0 ? (types[types.length - 1]) : 'gloop', row: lanes[Math.floor(Math.random() * lanes.length)] });
         tm += 14;
       }
     }
     tm += 6;
-    list.push({ t: tm, flag: BOSS_LEVELS.includes(L) ? 'King Gloop approaches!' : 'Final wave!' });
-    const fin = 4 + L;
+    list.push({ t: tm, flag: L === NLEVELS ? 'The Grand King Gloop!' : BOSS_LEVELS.includes(L) ? 'King Gloop approaches!' : 'Final wave!' });
+    const fin = 4 + Math.min(L, 12) + Math.floor(Math.max(0, L - 12) / 8);
     for (let k = 0; k < fin; k++) list.push({ t: tm + 3 + k * 1.1, type: k % 2 ? types[Math.floor(Math.random() * types.length)] : 'gloop', row: lanes[k % lanes.length] });
     if (BOSS_LEVELS.includes(L)) list.push({ t: tm + 5, type: 'king', row: 2 });
+    if (L === NLEVELS) { list.push({ t: tm + 14, type: 'king', row: 0 }); list.push({ t: tm + 14, type: 'king', row: 4 }); }
     return list.sort((a, b) => a.t - b.t);
   }
 
@@ -488,7 +505,7 @@
   function plantAt(row, col) { return plants.find(p => p.row === row && p.col === col); }
   function addEnemy(type, row, x = 9.5, small = false) {
     const d = ENEMIES[type];
-    const lvMul = 1 + (level - 1) * 0.07;
+    const lvMul = type === 'king' ? 1 + (levelMul(level) - 1) * 0.6 : levelMul(level);
     const e = { type, row, x, hp: d.hp * lvMul * (small ? 0.5 : 1), maxHp: d.hp * lvMul * (small ? 0.5 : 1), armor: (d.armor || 0) * lvMul, eating: null, slowT: 0, flash: 0, seed: Math.random(), jumped: false, jump: 0, small, spawnT: 0, bram: 0 };
     if (type === 'king') { e.summonT = 6; G.bossAlive = true; Sound.boss(); }
     enemies.push(e);
@@ -534,7 +551,7 @@
     }
     // sky dew
     G.skyT -= dt;
-    if (G.skyT <= 0) { G.skyT = rnd(7, 10); spawnDew(Math.floor(rnd(0, 5)), rnd(1, 8.5), 25, true); }
+    if (G.skyT <= 0) { G.skyT = rnd(7, 10) * WORLDS[G.world].dew; spawnDew(Math.floor(rnd(0, 5)), rnd(1, 8.5), 25, true); }
     // cooldowns
     for (const k in G.cds) G.cds[k] = Math.max(0, G.cds[k] - dt);
     // plants
@@ -683,27 +700,27 @@
   }
 
   // ---------- Background (cached) ----------
-  let bgCache = null;
+  let bgCache = null, bgWorld = 0;
   function buildBg() {
     const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height;
     const b = c.getContext('2d'); b.scale(DPR, DPR);
-    const sky = b.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#8fdc6a'); sky.addColorStop(1, '#4e9f3e'); b.fillStyle = sky; b.fillRect(0, 0, W, H);
+    const sky = b.createLinearGradient(0, 0, 0, H); const WP = WORLDS[bgWorld] || WORLDS[0]; sky.addColorStop(0, WP.sky[0]); sky.addColorStop(1, WP.sky[1]); b.fillStyle = sky; b.fillRect(0, 0, W, H);
     // soft bushes around
     const rand = mulberry(7);
     for (let i = 0; i < 40; i++) { const x = rand() * W, y = rand() * H, r = 20 + rand() * 50; b.fillStyle = `rgba(${40 + rand() * 30 | 0},${120 + rand() * 40 | 0},${40 + rand() * 20 | 0},0.35)`; b.beginPath(); b.arc(x, y, r, 0, TAU); b.fill(); }
     const cl = lay.cell;
     // enemy path (dirt) beyond the board
-    b.fillStyle = '#c89a5e';
+    b.fillStyle = WP.path;
     if (!lay.portrait) { rr2(b, lay.bx + lay.bw - cl * 0.05, lay.by - cl * 0.1, cl * 1.2, lay.bh + cl * 0.2, cl * 0.2); }
     else { rr2(b, lay.bx - cl * 0.1, lay.by - cl * 0.95, lay.bw + cl * 0.2, cl * 1.1, cl * 0.2); }
     b.fill();
     b.fillStyle = 'rgba(120,80,40,0.35)'; for (let i = 0; i < 26; i++) { let x, y; if (!lay.portrait) { x = lay.bx + lay.bw + rand() * cl * 1.05; y = lay.by + rand() * lay.bh; } else { x = lay.bx + rand() * lay.bw; y = lay.by - cl * 0.9 + rand() * cl; } b.beginPath(); b.ellipse(x, y, 4 + rand() * 6, 3 + rand() * 3, 0, 0, TAU); b.fill(); }
     // lawn
-    b.fillStyle = '#2f6f28'; rr2(b, lay.bx - 6, lay.by - 6, lay.bw + 12, lay.bh + 12, 14); b.fill();
+    b.fillStyle = WP.edge; rr2(b, lay.bx - 6, lay.by - 6, lay.bw + 12, lay.bh + 12, 14); b.fill();
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       const [x, y] = cellRect(r, c);
       const even = (r + c) % 2 === 0;
-      b.fillStyle = even ? '#7fd05a' : '#6fc24c';
+      b.fillStyle = even ? WP.lawn[0] : WP.lawn[1];
       b.fillRect(x, y, cl + 0.5, cl + 0.5);
       b.fillStyle = even ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.04)';
       if (!lay.portrait) b.fillRect(x, y, cl, cl * 0.5); else b.fillRect(x, y, cl * 0.5, cl);
@@ -719,6 +736,9 @@
       if (!lay.portrait) { const y = lay.by + (i + 0.1) * lay.bh / fenceN, x = lay.bx - cl * 0.42; b.beginPath(); b.moveTo(x, y); b.lineTo(x + cl * 0.26, y); b.lineTo(x + cl * 0.26, y + lay.bh / fenceN * 0.8); b.lineTo(x, y + lay.bh / fenceN * 0.8); b.closePath(); b.fill(); b.stroke(); }
       else { const x = lay.bx + (i + 0.1) * lay.bw / fenceN, y = lay.by + lay.bh + cl * 0.12; b.beginPath(); b.moveTo(x, y); b.lineTo(x + lay.bw / fenceN * 0.8, y); b.lineTo(x + lay.bw / fenceN * 0.8, y + cl * 0.24); b.lineTo(x, y + cl * 0.24); b.closePath(); b.fill(); b.stroke(); }
     }
+    if (WP.tint) { b.fillStyle = WP.tint; b.fillRect(0, 0, W, H); }
+    if (bgWorld === 4) { const sr = mulberry(99); for (let i = 0; i < 60; i++) { b.fillStyle = 'rgba(255,255,220,' + (0.3 + sr() * 0.6) + ')'; b.beginPath(); b.arc(sr() * W, sr() * H, 0.8 + sr() * 1.6, 0, TAU); b.fill(); } }
+    if (bgWorld === 3) { const sr = mulberry(55); b.fillStyle = 'rgba(255,255,255,0.55)'; for (let i = 0; i < 50; i++) { b.beginPath(); b.arc(sr() * W, sr() * H, 1 + sr() * 2.5, 0, TAU); b.fill(); } }
     bgCache = c;
   }
   function rr2(b, x, y, w, h, r) { b.beginPath(); b.moveTo(x + r, y); b.arcTo(x + w, y, x + w, y + h, r); b.arcTo(x + w, y + h, x, y + h, r); b.arcTo(x, y + h, x, y, r); b.arcTo(x, y, x + w, y, r); b.closePath(); }
@@ -972,12 +992,19 @@
   function renderLevels() {
     renderMenuBg(); overlay(0.55);
     buttons = [];
-    txt('Choose a level', W / 2, Math.max(40, H * 0.09), Math.min(40, W * 0.08), '#fff6c0');
-    const cols = W > H ? 6 : 3, rows = Math.ceil(NLEVELS / cols);
-    const size = Math.min((W * 0.86) / cols, (H * 0.66) / rows) - 12;
-    const ox = (W - cols * (size + 12)) / 2 + 6, oy = H * 0.17;
-    for (let i = 0; i < NLEVELS; i++) {
-      const c = i % cols, r = Math.floor(i / cols), x = ox + c * (size + 12), y = oy + r * (size + 12);
+    const Wd = WORLDS[levelPage];
+    const wStars = (() => { let s = 0; for (let i = Wd.from; i <= Wd.to; i++) s += meta.stars[i - 1] || 0; return s; })();
+    txt('World ' + (levelPage + 1) + ': ' + Wd.name, W / 2, Math.max(36, H * 0.07), Math.min(34, W * 0.065), '#fff6c0');
+    txt('★ ' + wStars + ' / ' + (Wd.to - Wd.from + 1) * 3, W / 2, Math.max(36, H * 0.07) + Math.min(34, W * 0.065) * 0.95, Math.min(20, W * 0.045), '#ffe14a', 'center', 'rgba(60,40,0,0.8)');
+    const cnt = Wd.to - Wd.from + 1;
+    const cols = W > H ? 7 : 4, rows = Math.ceil(cnt / cols);
+    const size = Math.min((W - 150) / cols, (H * 0.62) / rows) - 10;
+    const ox = (W - cols * (size + 10)) / 2 + 5, oy = H * 0.17;
+    if (levelPage > 0) button('wprev', 12, H / 2 - 30, 48, 60, '‹', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: 34 });
+    if (levelPage < WORLDS.length - 1) button('wnext', W - 60, H / 2 - 30, 48, 60, '›', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: 34 });
+    for (let j = 0; j < cnt; j++) {
+      const i = Wd.from - 1 + j;
+      const c = j % cols, r = Math.floor(j / cols), x = ox + c * (size + 10), y = oy + r * (size + 10);
       const locked = i + 1 > meta.unlocked;
       const boss = BOSS_LEVELS.includes(i + 1);
       if (locked) { g.fillStyle = 'rgba(0,0,0,0.35)'; rr(x, y, size, size, 14); g.fill(); txt('🔒', x + size / 2, y + size / 2, size * 0.3, '#fff', 'center', null); continue; }
@@ -1085,7 +1112,9 @@
     Sound.click();
     if (id === 'mute') { Sound.toggle(); return; }
     if (id === 'play') { newLevel(Math.min(meta.unlocked, NLEVELS)); return; }
-    if (id === 'levels') { setState('levels'); return; }
+    if (id === 'levels') { levelPage = Math.max(0, worldOf(Math.min(meta.unlocked, NLEVELS))); setState('levels'); return; }
+    if (id === 'wprev') { levelPage = Math.max(0, levelPage - 1); return; }
+    if (id === 'wnext') { levelPage = Math.min(WORLDS.length - 1, levelPage + 1); return; }
     if (id === 'shop') { setState('shop'); return; }
     if (id === 'back' || id === 'menu') { setState('menu'); paused = false; return; }
     if (id.startsWith('lv')) { newLevel(+id.slice(2)); return; }
@@ -1140,7 +1169,7 @@
 
   // test hooks (harmless)
   window.__vb = {
-    get state() { return state; }, daily, Ads, press: (id) => onButton(id), get buttons() { return buttons.map(b => b.id); }, get G() { return G; }, plants, enemies, meta, start: newLevel,
+    get state() { return state; }, WORLDS, NLEVELS, BOSS_LEVELS, setUpg: (n) => { for (const k in meta.upg) meta.upg[k] = n; }, daily, Ads, press: (id) => onButton(id), get buttons() { return buttons.map(b => b.id); }, get G() { return G; }, plants, enemies, meta, start: newLevel,
     place: (type, r, c) => { if (!plantAt(r, c)) return addPlant(type, r, c); }, spawn: (type, r, x) => addEnemy(type, r, x),
     setState, collectAll: () => drops.forEach(collectDrop), step: (n) => { for (let i = 0; i < n && state === 'play' && G && !G.lost && !G.won; i++) update(0.05); }, buy: (type, r, c) => { const d = PLANTS[type]; if (G.dew >= d.cost && !plantAt(r, c)) { G.dew -= d.cost; addPlant(type, r, c); return true; } return false; }
   };
