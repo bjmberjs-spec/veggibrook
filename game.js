@@ -113,6 +113,7 @@
 
   // ---------- Canvas ----------
   const cv = document.getElementById('c'), g = cv.getContext('2d');
+  const COVER = /[?&]cover/.test(location.search); // clean frame for store covers (no HUD)
   let W = 0, H = 0, DPR = 1;
   const TAU = Math.PI * 2;
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -174,6 +175,16 @@
   // world 1 keeps its five slimes; new ones join from world 2 on
   const ENEMY_UNLOCK = { gloop: 1, beetle: 2, zippy: 3, hopper: 4, splitter: 5, shield: 23, balloon: 27, bouncy: 38, mama: 45, ice: 53, ghost: 67, gummy: 88 };
   const ENEMY_NAMES = { gloop: 'Gloop', beetle: 'Acorn Beetle', zippy: 'Zippy', hopper: 'Hopper', splitter: 'Splitter', shield: 'Leaf Shield', balloon: 'Balloon Slime', bouncy: 'Bouncy Ball', mama: 'Mama Gloop', ice: 'Frosty', ghost: 'Ghosty', gummy: 'Gummy', king: 'Boss' };
+  const ENEMY_TIPS = {
+    shield: 'Its leaf blocks seeds. Tomato and Melon lob right over it!',
+    balloon: 'Floats over your veggies! Corn, Star Fruit and Cactus pop the balloon.',
+    bouncy: 'Bounces over TWO veggies. A Tall Bean stops it!',
+    mama: 'Brings little baby slimes. Stop her quickly!',
+    ice: 'Cold bites can freeze a veggie for a moment. Lettuce Nurse helps!',
+    ghost: 'Too see-through to hit far away. Get ready when it comes closer!',
+    gummy: 'Heals itself when nobody hits it. Keep the seeds coming!'
+  };
+  const BOSS_TIPS = ['', 'Its spores make veggies sleepy for a moment.', 'Sometimes it rolls forward really fast!', 'Freezes a few veggies with a snowy puff.', 'Vanishes for a moment — seeds fly right through!', 'Heals the slimes around her. Bring big hitters!'];
   const BOSS_NAMES = ['King Gloop', 'Mushroom Mega', 'Pumpkin Rolly', 'Snow Blob', 'Moon Jelly', 'Candy Queen'];
   const BOSS_LOOK = [['#c6e84a', '#5f7a12'], ['#ff8a7a', '#8a2a20'], ['#ffb04a', '#8a4a08'], ['#e8f6ff', '#4a7aa8'], ['#c8a8ff', '#4a2a8a'], ['#ffa8e0', '#8a2a6a']];
   const BOSS_SUMMON = ['gloop', 'gloop', 'bouncy', 'ice', 'ghost', 'gummy'];
@@ -195,8 +206,8 @@
   const meta = {
     unlocked: store.get('unlocked', 1), stars: store.get('stars', []), coins: store.get('coins', 0),
     upg: store.get('upg', { dew: 0, dmg: 0, hp: 0, cd: 0 }), seenHelp: store.get('help', false),
-    slotBuy: store.get('slotBuy', 0), squad: store.get('squad', []), plv: store.get('plv', {}),
-    save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); store.set('slotBuy', this.slotBuy); store.set('squad', this.squad); store.set('plv', this.plv); }
+    slotBuy: store.get('slotBuy', 0), squad: store.get('squad', []), plv: store.get('plv', {}), seen: store.get('seen', {}),
+    save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); store.set('slotBuy', this.slotBuy); store.set('squad', this.squad); store.set('plv', this.plv); store.set('seen', this.seen); }
   };
   if (meta.unlocked === 12 && (meta.stars[11] || 0) > 0) { meta.unlocked = 13; meta.save(); } // migration from the 12-level version
   const UPGRADES = [
@@ -882,7 +893,11 @@
     while (G.spawnIdx < G.schedule.length && G.schedule[G.spawnIdx].t <= G.time) {
       const s = G.schedule[G.spawnIdx++];
       if (s.flag) { showBanner(s.flag); Sound.wave(); }
-      else { const e = addEnemy(s.type, s.row); if (s.boss != null) e.boss = s.boss; }
+      else {
+        const e = addEnemy(s.type, s.row); if (s.boss != null) e.boss = s.boss;
+        const key = s.type === 'king' ? 'boss' + (e.boss || 0) : s.type;
+        if (!meta.seen[key] && (ENEMY_TIPS[s.type] || (s.type === 'king' && e.boss > 0))) { G.intro = { type: s.type, boss: e.boss || 0, key }; paused = true; }
+      }
     }
     // sky dew
     G.skyT -= dt;
@@ -1253,6 +1268,7 @@
     for (const f of floats) { const [x, y] = scr(f.row, f.x); g.globalAlpha = clamp(f.life * 2, 0, 1); txt(f.s, x, y - cl * 0.5 - (1.1 - f.life) * cl * 0.6, cl * 0.24, f.col); }
     g.globalAlpha = 1;
     g.restore();
+    if (COVER) { const fs = Math.min(W / 7, H / 6.5); g.fillStyle = 'rgba(20,50,20,0.18)'; g.fillRect(0, 0, W, H); txt('VEGGIBROOK', W / 2, lay.portrait ? H * 0.1 : H * 0.12, fs * (lay.portrait ? 0.95 : 1), '#9dff6a', 'center', 'rgba(20,70,10,0.95)'); return; }
     renderHud();
   }
   function star(r) { g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); g.fill(); }
@@ -1364,6 +1380,22 @@
       if (target) { const bob = Math.sin(t * 6) * 6; g.fillStyle = '#fff'; g.strokeStyle = '#8a5208'; g.lineWidth = 2; const ax = target.x + target.w / 2, ay = L.portrait ? target.y - 8 + bob : target.y + target.h + 8 + bob; g.beginPath(); if (!L.portrait) { g.moveTo(ax, ay); g.lineTo(ax - 10, ay + 14); g.lineTo(ax + 10, ay + 14); } else { g.moveTo(ax, ay); g.lineTo(ax - 10, ay - 14); g.lineTo(ax + 10, ay - 14); } g.closePath(); g.fill(); g.stroke(); }
     }
     if (toast) { g.globalAlpha = clamp(toast.t, 0, 1); txt(toast.txt, W / 2, L.top + 30, 18, '#fff'); g.globalAlpha = 1; }
+    if (G.intro) renderIntro();
+  }
+  function renderIntro() {
+    const it = G.intro; overlay(0.45);
+    const pw = Math.min(W * 0.9, 440), ph = Math.min(H * 0.62, 360), px = (W - pw) / 2, py = (H - ph) / 2;
+    g.fillStyle = 'rgba(255,250,230,0.97)'; rr(px, py, pw, ph, 24); g.fill(); g.strokeStyle = '#8a5208'; g.lineWidth = 4; g.stroke();
+    const boss = it.type === 'king';
+    txt(boss ? 'A BOSS!' : 'New slime!', W / 2, py + ph * 0.1, Math.min(28, pw * 0.07), boss ? '#d64a8a' : '#4caf3a', 'center', 'rgba(255,255,255,0.9)');
+    const bal = it.type === 'balloon';
+    withCell(W / 2, py + ph * (bal ? 0.47 : 0.38), Math.min(ph * (boss ? 0.24 : bal ? 0.24 : 0.32), bal ? 90 : 120), () => drawEnemy({ type: it.type, seed: 1, eating: null, slowT: 0, flash: 0, jump: 0, armor: 100, shield: 1, shieldMax: 1, boss: it.boss, x: 1, icon: true }));
+    txt(boss ? BOSS_NAMES[it.boss] : ENEMY_NAMES[it.type], W / 2, py + ph * 0.64, Math.min(24, pw * 0.06), '#4a3008', 'center', null);
+    const tip = boss ? BOSS_TIPS[it.boss] : ENEMY_TIPS[it.type];
+    const fs = Math.min(16, pw * 0.04); g.font = `700 ${fs}px "Trebuchet MS", system-ui, sans-serif`;
+    const words = tip.split(' '); const lines = ['']; for (const w of words) { const tl = (lines[lines.length - 1] + ' ' + w).trim(); if (g.measureText(tl).width > pw - 40) lines.push(w); else lines[lines.length - 1] = tl; }
+    lines.forEach((l, i) => txt(l, W / 2, py + ph * 0.73 + i * fs * 1.3, fs, '#7a5a28', 'center', null, 700));
+    button('intro_ok', W / 2 - 80, py + ph - 64, 160, 50, 'Got it!', { color: ['#9de07a', '#4caf3a'], stroke: '#1f5f18', ts: 'rgba(20,70,10,0.9)', fs: 22 });
   }
   function heart(x, y, r, full) {
     g.save(); g.translate(x, y);
@@ -1740,7 +1772,8 @@
     if (id === 'ad_try') { const k = nextLocked(squadL); if (k) Ads.rewarded('try_plant').then(ok => { if (ok) { squadTry = k; squadInfo = k; Sound.win(); showToast(PLANTS[k].name + ' joins for this level!'); } }); return; }
     if (id === 'buy_slot') { const n = meta.slotBuy || 0, c = SLOT_COST[n]; if (n < 2 && meta.coins >= c) { meta.coins -= c; meta.slotBuy = n + 1; meta.save(); Sound.win(); showToast('+1 team slot!'); } else Sound.deny(); return; }
     if (id.startsWith('up_')) { const u = id.slice(3), lv = meta.upg[u], c = upCost(lv); if (lv < MAXUP && meta.coins >= c) { meta.coins -= c; meta.upg[u]++; meta.save(); Sound.win(); } else Sound.deny(); return; }
-    if (id === 'pause') { setState('pause'); return; }
+    if (id === 'intro_ok') { if (G && G.intro) { meta.seen[G.intro.key] = 1; meta.save(); G.intro = null; paused = false; } return; }
+    if (id === 'pause') { if (G && G.intro) return; setState('pause'); return; }
     if (id === 'resume') { setState('play'); return; }
     if (id === 'restart') { newLevel(level, lastSquad && lastSquad.squad, lastSquad && lastSquad.tryK); return; }
     if (id === 'retry') { Ads.interstitial('between_levels').then(() => startLevel(level)); return; }
