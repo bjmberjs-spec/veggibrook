@@ -50,6 +50,7 @@
       shop_coins:     { on: true, cooldownSec: 300, dailyLimit: 12 }, // free coins in the shop
       daily_x2:       { on: true, dailyLimit: 1 },                   // double the daily gift
       try_plant:      { on: true, cooldownSec: 180, dailyLimit: 10 }, // try a not-yet-unlocked veggie for one level
+      free_upgrade:   { on: true, cooldownSec: 900, dailyLimit: 6 },  // one free veggie level every 15 minutes
       between_levels: { on: true }                                   // interstitial, only between levels
     }
   });
@@ -182,8 +183,8 @@
   const meta = {
     unlocked: store.get('unlocked', 1), stars: store.get('stars', []), coins: store.get('coins', 0),
     upg: store.get('upg', { dew: 0, dmg: 0, hp: 0, cd: 0 }), seenHelp: store.get('help', false),
-    slotBuy: store.get('slotBuy', 0), squad: store.get('squad', []),
-    save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); store.set('slotBuy', this.slotBuy); store.set('squad', this.squad); }
+    slotBuy: store.get('slotBuy', 0), squad: store.get('squad', []), plv: store.get('plv', {}),
+    save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); store.set('slotBuy', this.slotBuy); store.set('squad', this.squad); store.set('plv', this.plv); }
   };
   if (meta.unlocked === 12 && (meta.stars[11] || 0) > 0) { meta.unlocked = 13; meta.save(); } // migration from the 12-level version
   const UPGRADES = [
@@ -193,6 +194,11 @@
     { id: 'cd',  name: 'Quick Sprout', desc: '-10% planting cooldown' }
   ];
   const upCost = (lv) => 80 + lv * 70;
+  // per-veggie levels: Lv 1..8, each step +12% power and health (generators: faster drops)
+  const PMAX = 8;
+  const plv = (k) => (meta.plv[k] || 0);
+  const pMul = (k) => 1 + plv(k) * 0.12;
+  const pCost = (k) => [120, 240, 420, 650, 950, 1300, 1750][plv(k)] || 0;
   const todayStr = () => new Date().toISOString().slice(0, 10);
   const daily = store.get('daily', { day: '', claimed: false, doubled: false });
   if (daily.day !== todayStr()) { daily.day = todayStr(); daily.claimed = false; daily.doubled = false; }
@@ -733,14 +739,14 @@
   // ---------- Entities ----------
   function addPlant(type, row, col) {
     const d = PLANTS[type];
-    const hp = Math.round(d.hp * (1 + meta.upg.hp * 0.2));
+    const hp = Math.round(d.hp * (1 + meta.upg.hp * 0.2) * (d.hp >= 999 ? 1 : pMul(type)));
     const p = { type, row, col, x: col + 0.5, hp, maxHp: hp, timer: type === 'dewcap' ? 3.5 : type === 'sunbloom' ? 4.5 : rnd(0.2, 0.6), kick: 0, hurtT: 0, seed: Math.random(), pop: 0.4, fuse: type === 'bomb' ? 0.9 : type === 'chili' ? 0.8 : -1, arm: type === 'potato' ? 9 : 0 };
     plants.push(p);
     for (let i = 0; i < 10; i++) part(row, col + 0.5, { col: i % 2 ? '#7a5a2a' : '#5aa83a', sp: 2.2, life: 0.6, size: 0.06, grav: 6 });
     return p;
   }
   function putShell(p) {
-    p.shell = p.shellMax = Math.round(PLANTS.pumpkin.hp * (1 + meta.upg.hp * 0.2)); p.pop = 0.4;
+    p.shell = p.shellMax = Math.round(PLANTS.pumpkin.hp * (1 + meta.upg.hp * 0.2) * pMul('pumpkin')); p.pop = 0.4;
     for (let i = 0; i < 10; i++) part(p.row, p.x, { col: i % 2 ? '#ff9a2a' : '#ffd27a', sp: 2.2, life: 0.6, size: 0.06, grav: 6 });
   }
   function plantAt(row, col) { return plants.find(p => p.row === row && p.col === col); }
@@ -801,8 +807,8 @@
       p.kick = Math.max(0, p.kick - dt * 4); p.hurtT -= dt; p.pop = Math.max(0, p.pop - dt);
       if (p.hp <= 0) { plants.splice(i, 1); for (let k = 0; k < 10; k++) part(p.row, p.x, { col: '#5aa83a', sp: 2.5, size: 0.07 }); Sound.squish(); continue; }
       const d = PLANTS[p.type];
-      if (p.type === 'dewcap') { p.timer -= dt; if (p.timer <= 0) { p.timer = 10; spawnDew(p.row, p.x, 25); Sound.tone(880, 0.1, 'sine', 0.12, 1320); } continue; }
-      if (p.type === 'sunbloom') { p.timer -= dt; if (p.timer <= 0) { p.timer = 11; spawnDew(p.row, p.x, 50); Sound.tone(660, 0.12, 'sine', 0.14, 1320); } continue; }
+      if (p.type === 'dewcap') { p.timer -= dt; if (p.timer <= 0) { p.timer = 10 / (1 + plv('dewcap') * 0.06); spawnDew(p.row, p.x, 25); Sound.tone(880, 0.1, 'sine', 0.12, 1320); } continue; }
+      if (p.type === 'sunbloom') { p.timer -= dt; if (p.timer <= 0) { p.timer = 11 / (1 + plv('sunbloom') * 0.06); spawnDew(p.row, p.x, 50); Sound.tone(660, 0.12, 'sine', 0.14, 1320); } continue; }
       if (p.type === 'bomb') { p.fuse -= dt; if (p.fuse <= 0) { explode(p); plants.splice(i, 1); } continue; }
       if (p.type === 'chili') { p.fuse -= dt; if (p.fuse <= 0) { chiliPuff(p); plants.splice(i, 1); } continue; }
       if (TRAPS[p.type] || p.type === 'garlic' || p.type === 'bean' || p.type === 'pumpkin') { continue; }
@@ -811,7 +817,7 @@
         if (p.timer <= 0) {
           p.timer = 1;
           for (const q of plants) if (q !== p && Math.abs(q.row - p.row) <= 1 && Math.abs(q.col - p.col) <= 1 && q.hp < q.maxHp && q.hp > 0 && !TRAPS[q.type]) {
-            q.hp = Math.min(q.maxHp, q.hp + 14 + q.maxHp * 0.012); p.kick = 0.6;
+            q.hp = Math.min(q.maxHp, q.hp + (14 + q.maxHp * 0.012) * pMul('lettuce')); p.kick = 0.6;
             if (Math.random() < 0.6) part(q.row, q.x, { col: '#8dff8a', sp: 1, size: 0.05, up: 2.2, grav: -1, life: 0.6, star: true });
           }
         }
@@ -823,7 +829,7 @@
           const near = enemies.filter(e => !e.dead && e.row === p.row && e.x - p.x > -0.15 && e.x - p.x < 1.6 && e.type !== 'king' && e.jump <= 0);
           if (near.length) {
             p.timer = 3.5; p.puff = 0.8; p.kick = 1; Sound.noise(0.35, 0.15, 500, 0.7);
-            for (const e of near) { e.x = Math.min(9.3, e.x + 1.2); e.eating = null; e.slowT = Math.max(e.slowT, 0.6); damage(e, 10, 'quiet'); }
+            for (const e of near) { e.x = Math.min(9.3, e.x + 1.2); e.eating = null; e.slowT = Math.max(e.slowT, 0.6); damage(e, 10 * pMul('onion'), 'quiet'); }
             for (let k = 0; k < 14; k++) part(p.row, p.x + 0.4 + k * 0.08, { col: k % 2 ? '#d8f59a' : '#b6e07a', sp: 1.6, size: rnd(0.05, 0.1), up: 0.6, grav: -0.5, life: 0.8 });
           } else p.timer = 0.2;
         }
@@ -833,7 +839,7 @@
         if (p.arm > 0) { p.arm -= dt; if (p.arm <= 0) { p.pop = 0.4; Sound.tone(520, 0.12, 'sine', 0.15, 880); } continue; }
         if (enemies.some(e => !e.dead && e.row === p.row && Math.abs(e.x - p.x) < 0.7 && e.jump <= 0)) {
           Sound.boom(); shake = 0.25;
-          for (const e of enemies) if (!e.dead && e.row === p.row && Math.abs(e.x - p.x) <= 0.9) damage(e, e.type === 'king' ? 900 : 700 * levelMul(level), 'quiet');
+          for (const e of enemies) if (!e.dead && e.row === p.row && Math.abs(e.x - p.x) <= 0.9) damage(e, (e.type === 'king' ? 900 : 700 * levelMul(level)) * pMul('potato'), 'quiet');
           for (let k = 0; k < 24; k++) part(p.row, p.x + rnd(-0.5, 0.5), { col: ['#e8c07a', '#a8783a', '#ffe14a', '#ffffff'][k % 4], sp: 3.2, size: rnd(0.05, 0.11), up: 2.2, star: k % 6 === 0 });
           floatTxt(p.row, p.x, 'POP!', '#fff0c0'); plants.splice(i, 1);
         }
@@ -847,15 +853,15 @@
           p.timer = d.rate; p.kick = 1;
           if (p.type === 'tomato' || p.type === 'melon') {
             const tx = target.x - (ENEMIES[target.type].spd * 0.9);
-            shots.push({ kind: p.type, row: p.row, x: p.x, x0: p.x, x1: Math.max(p.x + 0.3, tx), t: 0, dur: p.type === 'melon' ? 1.0 : 0.9, dmg: d.dmg }); Sound.lob();
+            shots.push({ kind: p.type, row: p.row, x: p.x, x0: p.x, x1: Math.max(p.x + 0.3, tx), t: 0, dur: p.type === 'melon' ? 1.0 : 0.9, dmg: d.dmg * pMul(p.type) }); Sound.lob();
           } else if (p.type === 'starfruit') {
-            for (const r of [p.row - 1, p.row, p.row + 1]) if (r >= 0 && r < ROWS) shots.push({ kind: 'star', row: r, x: p.x + 0.25, dmg: d.dmg, spd: 6 });
+            for (const r of [p.row - 1, p.row, p.row + 1]) if (r >= 0 && r < ROWS) shots.push({ kind: 'star', row: r, x: p.x + 0.25, dmg: d.dmg * pMul(p.type), spd: 6 });
             Sound.shoot();
           } else if (p.type === 'cactus') {
-            shots.push({ kind: 'needle', row: p.row, x: p.x + 0.3, dmg: d.dmg, spd: 7.5, hit: [] }); Sound.shoot();
+            shots.push({ kind: 'needle', row: p.row, x: p.x + 0.3, dmg: d.dmg * pMul(p.type), spd: 7.5, hit: [] }); Sound.shoot();
           } else {
-            shots.push({ kind: p.type === 'frost' ? 'mint' : p.type === 'corn' ? 'kernel' : 'seed', row: p.row, x: p.x + 0.3, dmg: d.dmg, spd: p.type === 'corn' ? 8 : 6.5 });
-            if (p.type === 'peatwin') shots.push({ kind: 'seed', row: p.row, x: p.x + 0.02, dmg: d.dmg, spd: 6.5 });
+            shots.push({ kind: p.type === 'frost' ? 'mint' : p.type === 'corn' ? 'kernel' : 'seed', row: p.row, x: p.x + 0.3, dmg: d.dmg * pMul(p.type), spd: p.type === 'corn' ? 8 : 6.5 });
+            if (p.type === 'peatwin') shots.push({ kind: 'seed', row: p.row, x: p.x + 0.02, dmg: d.dmg * pMul(p.type), spd: 6.5 });
             Sound.shoot();
           }
         } else p.timer = 0.15;
@@ -899,7 +905,7 @@
       // bramble prickles
       if (e.vr == null) e.vr = e.row; e.vr += (e.row - e.vr) * Math.min(1, dt * 6);
       const br = plants.find(p => TRAPS[p.type] && p.row === e.row && Math.abs(p.x - e.x) < 0.55);
-      if (br) { e.bram -= dt; if (e.bram <= 0) { e.bram = 0.5; damage(e, br.type === 'kiwi' ? 32 : 14, 'quiet'); part(e.row, e.x, { col: br.type === 'kiwi' ? '#9be04a' : '#f4f0d8', sp: 1.5, size: 0.04, life: 0.3 }); } }
+      if (br) { e.bram -= dt; if (e.bram <= 0) { e.bram = 0.5; damage(e, (br.type === 'kiwi' ? 32 : 14) * pMul(br.type), 'quiet'); part(e.row, e.x, { col: br.type === 'kiwi' ? '#9be04a' : '#f4f0d8', sp: 1.5, size: 0.04, life: 0.3 }); } }
       const food = plants.find(p => !TRAPS[p.type] && p.row === e.row && e.x - p.x < 0.62 && e.x - p.x > -0.1);
       if (food && e.type === 'hopper' && !e.jumped && food.type !== 'bean') { e.jumped = true; e.jump = 0.7; Sound.tone(300, 0.2, 'sine', 0.2, 700); continue; }
       if (food && food.type === 'garlic' && e.type !== 'king') {
@@ -961,14 +967,14 @@
 
   function explode(p) {
     Sound.boom(); shake = 0.45;
-    for (const e of enemies) if (!e.dead && Math.abs(e.row - p.row) <= 1 && Math.abs(e.x - p.x) <= 1.5) damage(e, 1200, 'quiet');
+    for (const e of enemies) if (!e.dead && Math.abs(e.row - p.row) <= 1 && Math.abs(e.x - p.x) <= 1.5) damage(e, 1200 * pMul('bomb'), 'quiet');
     for (let i = 0; i < 40; i++) part(p.row + rnd(-1, 1), p.x + rnd(-1.2, 1.2), { col: ['#ff4a8a', '#ff8ab8', '#ffe14a', '#ffffff'][i % 4], sp: 4, size: rnd(0.06, 0.13), up: 2.5, star: i % 5 === 0 });
     floatTxt(p.row, p.x, 'SPLASH!', '#ffd2e6');
   }
 
   function chiliPuff(p) {
     Sound.boom(); shake = 0.35;
-    for (const e of enemies) if (!e.dead && e.row === p.row) damage(e, e.type === 'king' ? 900 : 1300, 'quiet');
+    for (const e of enemies) if (!e.dead && e.row === p.row) damage(e, (e.type === 'king' ? 900 : 1300) * pMul('chili'), 'quiet');
     for (let i = 0; i < 46; i++) part(p.row + rnd(-0.25, 0.25), rnd(0.2, 9.2), { col: ['#ff6a2a', '#ffb02a', '#ffe14a', '#ffffff'][i % 4], sp: 2.2, size: rnd(0.07, 0.14), up: 1.5, grav: -1, life: 0.9 });
     floatTxt(p.row, p.x + 1.5, 'SPICY!', '#ffe0a0');
   }
@@ -1294,12 +1300,14 @@
     txt('Grow brave veggies. Stop the silly slimes!', W / 2, H * 0.2 + s * 1.75, Math.max(14, s * 0.2), '#fff');
     buttons = [];
     const bw = Math.min(W * 0.62, 300), bh = Math.min(H * 0.1, 66), bx = (W - bw) / 2;
-    let by = H * 0.56;
+    let by = H * 0.52;
     const nextL = Math.min(meta.unlocked, NLEVELS);
     button('play', bx, by, bw, bh, meta.unlocked > 1 ? 'PLAY  •  LEVEL ' + nextL : 'PLAY');
     by += bh * 1.25;
     button('levels', bx, by, bw * 0.48, bh * 0.8, 'LEVELS', { color: ['#9de07a', '#4caf3a'], stroke: '#1f5f18', ts: 'rgba(20,70,10,0.9)', fs: bh * 0.3 });
     button('shop', bx + bw * 0.52, by, bw * 0.48, bh * 0.8, 'UPGRADES', { color: ['#9fd8ff', '#3a8ad6'], stroke: '#123a6a', ts: 'rgba(10,30,70,0.9)', fs: bh * 0.3 });
+    by += bh * 0.8 + bh * 0.3;
+    button('book', bx, by, bw, bh * 0.8, '🥕  MY VEGGIES  ' + unlockedPlants().length + '/' + Object.keys(PLANTS).length, { color: ['#ffd08a', '#e8862a'], stroke: '#7a3a08', ts: 'rgba(100,40,0,0.9)', fs: bh * 0.3 });
     by += bh * 0.8 + bh * 0.3;
     if (!daily.claimed) button('daily', bx, by, bw, bh * 0.75, '🎁  Daily gift +' + dailyAmount(), { color: ['#ffd0f0', '#e060b0'], stroke: '#6a1050', ts: 'rgba(90,10,60,0.9)', fs: bh * 0.28 });
     else if (!daily.doubled) adButton('ad_daily', 'daily_x2', bx, by, bw, bh * 0.75, '▶  Daily gift x2  +' + dailyAmount());
@@ -1422,6 +1430,66 @@
     button('squad_rec', W / 2 - bw / 2, by, bw, 54, 'BEST TEAM', { color: ['#9fd8ff', '#3a8ad6'], stroke: '#123a6a', ts: 'rgba(10,30,70,0.9)', fs: Math.min(18, bw * 0.13) });
     button('squad_go', W / 2 + bw / 2 + 10, by, bw, 54, 'START!', { color: squadSel.length ? ['#9de07a', '#4caf3a'] : ['#ccc', '#999'], stroke: '#1f5f18', ts: 'rgba(20,70,10,0.9)', fs: Math.min(22, bw * 0.17) });
   }
+  let bookSel = null, bookPop = 0;
+  const unlockedPlants = () => plantsForLevel(Math.min(meta.unlocked, NLEVELS));
+  const unlockAt = (k) => { const i = UNLOCK_ORDER.indexOf(k); if (i >= 0) return Math.max(1, i); const e = LATE_UNLOCK.find(e => e[0] === k); return e ? e[1] : 1; };
+  function renderBook() {
+    renderMenuBg(); overlay(0.62); buttons = [];
+    bookPop = Math.max(0, bookPop - 1 / 60);
+    const all = Object.keys(PLANTS), have = unlockedPlants();
+    const portrait = H > W;
+    const ty = portrait && W < 560 ? 84 : Math.max(34, H * 0.06);
+    txt('My Veggies', W / 2, ty, Math.min(36, W * 0.075), '#fff6c0');
+    coinsLabel(16, 16);
+    // grid
+    const cols = portrait ? 6 : 7, rows = Math.ceil(all.length / cols);
+    const gw = portrait ? W - 24 : W * 0.5, gx = portrait ? 12 : 20, gy = Math.max(64, H * 0.12, ty + 26);
+    const gh = portrait ? H * 0.4 : H - gy - 90;
+    const cs = Math.min(70, gw / cols - 6, gh / rows / 1.15 - 6);
+    const gx0 = gx + (gw - cols * (cs + 6) + 6) / 2;
+    all.forEach((k, i) => {
+      const x = gx0 + (i % cols) * (cs + 6), y = gy + Math.floor(i / cols) * (cs * 1.15 + 6);
+      const ok = have.includes(k);
+      if (!ok) {
+        g.fillStyle = 'rgba(0,0,0,0.35)'; rr(x, y, cs, cs * 1.15, 10); g.fill();
+        g.save(); g.globalAlpha = 0.35; withCell(x + cs / 2, y + cs * 0.5, cs * 0.75, () => { g.filter = 'brightness(0)'; drawPlant(k, null, true); }); g.restore(); g.filter = 'none';
+        txt('Lv ' + unlockAt(k), x + cs / 2, y + cs * 0.95, cs * 0.2, '#fff', 'center', null, 800);
+        buttons.push({ id: 'bk_' + k, x, y, w: cs, h: cs * 1.15 });
+        return;
+      }
+      miniCard(k, x, y, cs, { hi: bookSel === k });
+      for (let j = 0; j < plv(k); j++) { g.fillStyle = '#ffe14a'; g.save(); g.translate(x + 7 + j * (cs - 14) / 7, y + 7); star(4); g.restore(); }
+      buttons.push({ id: 'bk_' + k, x, y, w: cs, h: cs * 1.15 });
+    });
+    // detail panel
+    const k = bookSel || 'dewcap', d = PLANTS[k], ok = have.includes(k);
+    const px = portrait ? 12 : W * 0.53, py = portrait ? gy + rows * (cs * 1.15 + 6) + 8 : gy, pw = portrait ? W - 24 : W * 0.45, ph = portrait ? H - py - 84 : H - gy - 90;
+    g.fillStyle = 'rgba(255,250,230,0.95)'; rr(px, py, pw, ph, 20); g.fill(); g.strokeStyle = '#8a5208'; g.lineWidth = 3; g.stroke();
+    const isz = Math.min(ph * 0.42, pw * 0.34, 130) * (1 + bookPop * 0.3);
+    withCell(px + pw * 0.22, py + ph * 0.26, isz, () => drawPlant(k, null, true));
+    const fs = Math.min(24, pw * 0.06);
+    txt(d.name, px + pw * 0.45, py + ph * 0.13, fs, '#4a3008', 'left', null);
+    txt(d.desc, px + pw * 0.45, py + ph * 0.13 + fs * 1.2, fs * 0.62, '#7a5a28', 'left', null, 700);
+    txt('Cost ' + d.cost + ' dew', px + pw * 0.45, py + ph * 0.13 + fs * 2.2, fs * 0.6, '#2f7ab0', 'left', null, 800);
+    if (!ok) { txt('🔒 Opens at level ' + unlockAt(k), px + pw / 2, py + ph * 0.62, fs * 0.8, '#7a5a28', 'center', null, 800); }
+    else {
+      const lv = plv(k);
+      txt('Level ' + (lv + 1) + ' / ' + PMAX, px + pw * 0.45, py + ph * 0.13 + fs * 3.4, fs * 0.8, '#4caf3a', 'left', null);
+      const sy = py + ph * 0.55;
+      for (let j = 0; j < PMAX; j++) { g.save(); g.translate(px + pw / 2 + (j - (PMAX - 1) / 2) * Math.min(30, pw / 10), sy); g.fillStyle = j <= lv ? '#ffe14a' : 'rgba(0,0,0,0.15)'; g.strokeStyle = '#8a5208'; g.lineWidth = 1.5; star(Math.min(12, pw / 28)); g.stroke(); g.restore(); }
+      const pow = Math.round((pMul(k) - 1) * 100);
+      const what = (k === 'dewcap' || k === 'sunbloom') ? 'faster drops' : (d.dmg || ['bomb', 'chili', 'potato', 'bramble', 'kiwi', 'onion'].includes(k)) ? 'power & health' : k === 'lettuce' ? 'healing & health' : 'health';
+      txt('+' + pow + '% ' + what, px + pw / 2, sy + 26, fs * 0.65, '#7a5a28', 'center', null, 800);
+      const bw = Math.min(pw * 0.44, 200), bh = Math.min(50, ph * 0.16), by = py + ph - bh - 14;
+      if (lv >= PMAX - 1) txt('MAX LEVEL!', px + pw / 2, by + bh / 2, fs * 0.9, '#4caf3a', 'center', null);
+      else {
+        const c = pCost(k);
+        button('pup', px + pw / 2 - bw - 6, by, bw, bh, 'Level up ● ' + c, { color: meta.coins >= c ? ['#ffe36a', '#ffb020'] : ['#cccccc', '#999999'], fs: Math.min(bh * 0.36, bw * 0.1) });
+        adButton('ad_pup', 'free_upgrade', px + pw / 2 + 6, by, bw, bh, '▶  Free level');
+      }
+    }
+    button('back', W / 2 - 80, H - 70, 160, 54, 'BACK', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: 22 });
+  }
   function renderShop() {
     renderMenuBg(); overlay(0.6);
     buttons = [];
@@ -1535,6 +1603,10 @@
     if (id === 'wprev') { levelPage = Math.max(0, levelPage - 1); return; }
     if (id === 'wnext') { levelPage = Math.min(WORLDS.length - 1, levelPage + 1); return; }
     if (id === 'shop') { setState('shop'); return; }
+    if (id === 'book') { bookSel = bookSel || 'dewcap'; setState('book'); return; }
+    if (id.startsWith('bk_')) { bookSel = id.slice(3); Sound.click(); return; }
+    if (id === 'pup') { const k = bookSel, c = pCost(k); if (plv(k) < PMAX - 1 && meta.coins >= c) { meta.coins -= c; meta.plv[k] = plv(k) + 1; meta.save(); Sound.win(); bookPop = 0.5; } else Sound.deny(); return; }
+    if (id === 'ad_pup') { const k = bookSel; if (plv(k) < PMAX - 1) Ads.rewarded('free_upgrade').then(ok => { if (ok && plv(k) < PMAX - 1) { meta.plv[k] = plv(k) + 1; meta.save(); Sound.win(); bookPop = 0.5; showToast(PLANTS[k].name + ' leveled up!'); } }); return; }
     if (id === 'back' || id === 'menu') { setState('menu'); paused = false; return; }
     if (id.startsWith('lv')) { startLevel(+id.slice(2)); return; }
     if (id.startsWith('sq_info_')) { squadInfo = id.slice(8); return; }
@@ -1585,6 +1657,7 @@
     else if (state === 'levels') renderLevels();
     else if (state === 'shop') renderShop();
     else if (state === 'squad') renderSquad();
+    else if (state === 'book') renderBook();
     else if (state === 'win' || state === 'lose') renderEnd();
     else if (state === 'pause') renderPause();
     if (toast && state !== 'play') { g.globalAlpha = clamp(toast.t, 0, 1); g.fillStyle = 'rgba(20,40,20,0.7)'; rr(W / 2 - 170, H * 0.5 - 22, 340, 44, 22); g.fill(); txt(toast.txt, W / 2, H * 0.5, 18, '#fff'); g.globalAlpha = 1; }
@@ -1599,6 +1672,6 @@
     get state() { return state; }, WORLDS, NLEVELS, BOSS_LEVELS, setUpg: (n) => { for (const k in meta.upg) meta.upg[k] = n; }, daily, Ads, press: (id) => onButton(id), get buttons() { return buttons.map(b => b.id); }, get G() { return G; }, plants, enemies, meta, start: newLevel,
     place: (type, r, c) => { if (!plantAt(r, c)) return addPlant(type, r, c); }, spawn: (type, r, x) => addEnemy(type, r, x),
     setState, collectAll: () => drops.forEach(collectDrop), step: (n) => { for (let i = 0; i < n && state === 'play' && G && !G.lost && !G.won; i++) update(0.05); }, buy: (type, r, c) => { const d = PLANTS[type]; const ex = plantAt(r, c); if (G.dew >= d.cost && (!ex || (type === 'pumpkin' && SHELLABLE(ex)))) { G.dew -= d.cost; if (ex) putShell(ex); else addPlant(type, r, c); return true; } return false; },
-    startLevel, get squad() { return { sel: squadSel, pool: squadPool, tryK: squadTry, L: squadL }; }, slotsFor, recommend, PLANTS, LATE_UNLOCK, plantsForLevel
+    startLevel, pMul, get bookSel() { return bookSel; }, get squad() { return { sel: squadSel, pool: squadPool, tryK: squadTry, L: squadL }; }, slotsFor, recommend, PLANTS, LATE_UNLOCK, plantsForLevel
   };
 })();
