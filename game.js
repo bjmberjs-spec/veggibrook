@@ -49,6 +49,7 @@
       continue:       { on: true },                                  // second chance after losing (once per level)
       shop_coins:     { on: true, cooldownSec: 300, dailyLimit: 12 }, // free coins in the shop
       daily_x2:       { on: true, dailyLimit: 1 },                   // double the daily gift
+      try_plant:      { on: true, cooldownSec: 180, dailyLimit: 10 }, // try a not-yet-unlocked veggie for one level
       between_levels: { on: true }                                   // interstitial, only between levels
     }
   });
@@ -129,11 +130,29 @@
     corn:    { name: 'Corn Popper',   cost: 225, cd: 8,  hp: 80,  desc: 'Super fast kernels', rate: 0.62, dmg: 17 },
     bramble: { name: 'Bramble Mat',   cost: 100, cd: 10, hp: 1,   desc: 'Prickles walkers' },
     peatwin: { name: 'Pea Twins',     cost: 200, cd: 7,  hp: 75,  desc: 'Two seeds at once', rate: 1.45, dmg: 20 },
-    potato:  { name: 'Potato Mine',   cost: 25,  cd: 20, hp: 60,  desc: 'Wakes up, then POP!' }
+    potato:  { name: 'Potato Mine',   cost: 25,  cd: 20, hp: 60,  desc: 'Wakes up, then POP!' },
+    garlic:  { name: 'Garlic Guard',  cost: 75,  cd: 14, hp: 320, desc: 'Slimes hop to another lane' },
+    lettuce: { name: 'Lettuce Nurse', cost: 100, cd: 12, hp: 90,  desc: 'Heals veggies around it' },
+    sunbloom:{ name: 'Sunny Bloom',   cost: 125, cd: 10, hp: 80,  desc: 'Makes BIG dew drops' },
+    bean:    { name: 'Tall Bean',     cost: 125, cd: 24, hp: 1000, desc: 'Too tall to hop over' },
+    chili:   { name: 'Chili Puff',    cost: 125, cd: 32, hp: 999, desc: 'Spicy puff clears a lane' },
+    kiwi:    { name: 'Kiwi Spikes',   cost: 125, cd: 10, hp: 1,   desc: 'Extra-prickly carpet' },
+    cactus:  { name: 'Cactus Poker',  cost: 175, cd: 8,  hp: 90,  desc: 'Needles pierce every slime', rate: 1.7, dmg: 24 },
+    onion:   { name: 'Onion Whiff',   cost: 125, cd: 14, hp: 160, desc: 'Stinky! Pushes slimes back' },
+    starfruit:{ name: 'Star Fruit',   cost: 150, cd: 8,  hp: 75,  desc: 'Shoots into 3 lanes', rate: 1.6, dmg: 18 },
+    melon:   { name: 'Melon Lobber',  cost: 300, cd: 9,  hp: 80,  desc: 'Huge splashy melons', rate: 2.8, dmg: 75 },
+    pumpkin: { name: 'Pumpkin Shell', cost: 125, cd: 20, hp: 650, desc: 'Cozy armor over a veggie' }
   };
   const UNLOCK_ORDER = ['dewcap', 'carrot', 'cabbage', 'bomb', 'frost', 'tomato', 'corn', 'bramble'];
   // later defenders open with new worlds (world 1 stays exactly as before)
-  const LATE_UNLOCK = [['peatwin', 21], ['potato', 36]];
+  const LATE_UNLOCK = [['peatwin', 21], ['garlic', 24], ['lettuce', 28], ['sunbloom', 32], ['potato', 36], ['bean', 40], ['chili', 44], ['kiwi', 48],
+    ['cactus', 52], ['onion', 56], ['starfruit', 60], ['melon', 70], ['pumpkin', 80]];
+  const TRAPS = { bramble: 1, kiwi: 1 };          // lie flat: slimes walk over them
+  const SHELLABLE = (p) => p && !TRAPS[p.type] && !['potato', 'bomb', 'chili', 'pumpkin'].includes(p.type) && !(p.shell > 0);
+  // team slots: 8 covers all of world 1 (unchanged); +1 at level 40 and 70, or buy earlier (Seed Pouch)
+  const slotsFor = (L) => 8 + Math.max(meta.slotBuy || 0, L >= 70 ? 2 : L >= 40 ? 1 : 0);
+  const SLOT_COST = [1500, 4000];
+  const nextLocked = (L) => { const n = LATE_UNLOCK.find(([k, at]) => at > L); return n ? n[0] : null; };
   const plantsForLevel = (L) => UNLOCK_ORDER.slice(0, Math.min(UNLOCK_ORDER.length, L + 1)).concat(LATE_UNLOCK.filter(([k, at]) => L >= at).map(([k]) => k));
 
   const ENEMIES = {
@@ -163,7 +182,8 @@
   const meta = {
     unlocked: store.get('unlocked', 1), stars: store.get('stars', []), coins: store.get('coins', 0),
     upg: store.get('upg', { dew: 0, dmg: 0, hp: 0, cd: 0 }), seenHelp: store.get('help', false),
-    save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); }
+    slotBuy: store.get('slotBuy', 0), squad: store.get('squad', []),
+    save() { store.set('unlocked', this.unlocked); store.set('stars', this.stars); store.set('coins', this.coins); store.set('upg', this.upg); store.set('help', this.seenHelp); store.set('slotBuy', this.slotBuy); store.set('squad', this.squad); }
   };
   if (meta.unlocked === 12 && (meta.stars[11] || 0) > 0) { meta.unlocked = 13; meta.save(); } // migration from the 12-level version
   const UPGRADES = [
@@ -185,11 +205,38 @@
   let level = 1, G = null, sel = null, speed = 1, t = 0, paused = false;
   const plants = [], enemies = [], shots = [], drops = [], parts = [], floats = [];
   let cards = [], buttons = [], lay = null, toast = null, shake = 0, menuT = 0;
-  let deathCount = 0, levelPage = 0;
+  let deathCount = 0, levelPage = 0, lastSquad = null;
 
-  function newLevel(L) {
+  // Team picking: the squad screen appears only when there are more veggies than slots (never in world 1)
+  function enemiesOfLevel(L) { const s = new Set(); for (const e of buildSchedule(L)) if (e.type) s.add(e.type); return [...s]; }
+  function recommend(L, pool, n) {
+    const en = enemiesOfLevel(L);
+    const want = ['dewcap', 'sunbloom', 'peatwin', 'carrot', en.includes('hopper') && pool.includes('bean') ? 'bean' : 'cabbage'];
+    if (en.includes('beetle')) want.push('tomato', 'melon');
+    if (en.includes('zippy')) want.push('frost');
+    if (en.includes('king')) want.push('bomb', 'chili');
+    want.push('corn', 'melon', 'cactus', 'tomato', 'starfruit', 'frost', 'bomb', 'chili', 'potato', 'lettuce', 'pumpkin', 'garlic', 'onion', 'kiwi', 'bramble', 'cabbage', 'bean');
+    const out = [];
+    for (const k of want) if (pool.includes(k) && !out.includes(k)) out.push(k);
+    for (const k of pool) if (!out.includes(k)) out.push(k);
+    return out.slice(0, n);
+  }
+  let squadL = 1, squadSel = [], squadPool = [], squadTry = null, squadInfo = null;
+  function startLevel(L) {
+    const pool = plantsForLevel(L), n = slotsFor(L);
+    if (pool.length <= n) { newLevel(L); return; }
+    squadL = L; squadPool = pool; squadTry = null; squadInfo = null;
+    squadSel = (meta.squad || []).filter(k => pool.includes(k)).slice(0, n);
+    if (squadSel.length < n) for (const k of recommend(L, pool, n)) if (squadSel.length < n && !squadSel.includes(k)) squadSel.push(k);
+    squadSel.sort((a, b) => pool.indexOf(a) - pool.indexOf(b));
+    if (lastSquad && lastSquad.L === L && lastSquad.tryK) squadTry = lastSquad.tryK;
+    setState('squad');
+  }
+  function newLevel(L, squad, tryK) {
     level = L; plants.length = 0; enemies.length = 0; shots.length = 0; drops.length = 0; parts.length = 0; floats.length = 0;
-    const avail = plantsForLevel(L);
+    const avail = (squad && squad.length ? squad.slice() : plantsForLevel(L).slice(0, slotsFor(L)));
+    if (tryK && !avail.includes(tryK)) avail.push(tryK);
+    lastSquad = { L, squad: squad || null, tryK: tryK || null };
     G = {
       dew: 50 + meta.upg.dew * 25 + (L === 1 ? 100 : L <= 3 ? 25 : 0), hearts: 3, time: 0, spawnIdx: 0, schedule: buildSchedule(L),
       cds: Object.fromEntries(avail.map(k => [k, 0])), avail, skyT: 6, won: false, lost: false, endT: 0,
@@ -336,6 +383,8 @@
     g.scale(1 + sq * 0.12 - br * 0.5, 1 - sq * 0.12 + br);
     g.translate(0, (1 - (1 - sq * 0.12 + br)) * 30);
     if (hurt) g.translate(Math.sin(t * 60) * 2, 0);
+    const shelled = p && p.shell > 0;
+    if (shelled) { pumpkinBody(0, 8, 1.22, 1 - p.shell / p.shellMax, true); g.save(); g.translate(0, -6); g.scale(0.82, 0.82); }
     switch (type) {
       case 'dewcap': {
         const glow = p ? clamp(1 - p.timer / 1.2, 0, 1) : 0;
@@ -465,6 +514,138 @@
         }
         break;
       }
+      case 'garlic': {
+        const dmg = p ? 1 - p.hp / p.maxHp : 0;
+        g.fillStyle = rg(-6, 0, 44, '#ffffff', '#e2d2ee'); g.strokeStyle = '#6a4a7a'; g.lineWidth = 3.5;
+        g.beginPath(); g.moveTo(0, -36); g.bezierCurveTo(16, -28, 40, -10, 36, 14); g.bezierCurveTo(32, 40, -32, 40, -36, 14); g.bezierCurveTo(-40, -10, -16, -28, 0, -36); g.fill(); g.stroke();
+        g.strokeStyle = 'rgba(140,90,170,0.45)'; g.lineWidth = 2.5;
+        for (const a of [-20, 0, 20]) { g.beginPath(); g.moveTo(a * 0.3, -30); g.quadraticCurveTo(a * 1.3, 0, a * 0.9, 34); g.stroke(); }
+        g.strokeStyle = '#4f9f3a'; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(0, -36); g.quadraticCurveTo(5, -48, -3, -56 + Math.sin(tt * 3 + seed) * 2); g.stroke();
+        eyes(0, 4, 10, 6.5, blink || dmg > 0.6, 0.3); cheeks(0, 16, 16, 4.5); smile(0, 20, 8, dmg > 0.4 ? 0.5 : 0);
+        break;
+      }
+      case 'lettuce': {
+        const heal = p ? p.kick : 0;
+        if (heal > 0) { g.fillStyle = `rgba(150,255,140,${heal * 0.35})`; g.beginPath(); g.arc(0, 0, 52, 0, TAU); g.fill(); }
+        for (let i = 0; i < 8; i++) {
+          const a = i * TAU / 8 + Math.sin(tt * 2 + i) * 0.05;
+          g.save(); g.rotate(a); g.fillStyle = i % 2 ? '#8fe05a' : '#6fcc44'; g.strokeStyle = '#2f7a1f'; g.lineWidth = 2.5;
+          g.beginPath(); g.moveTo(0, 0); g.quadraticCurveTo(-22, -30, -6, -40); g.quadraticCurveTo(0, -46, 6, -40); g.quadraticCurveTo(22, -30, 0, 0); g.fill(); g.stroke(); g.restore();
+        }
+        g.fillStyle = rg(0, 0, 30, '#f2ffd8', '#a8e46a'); g.strokeStyle = '#2f7a1f'; g.lineWidth = 3;
+        g.beginPath(); g.arc(0, 4, 24, 0, TAU); g.fill(); g.stroke();
+        g.save(); g.translate(0, -34 - (heal > 0 ? 6 : 0)); g.fillStyle = '#ff6a8a'; g.strokeStyle = '#8a1a3a'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(0, 7); g.bezierCurveTo(-12, -2, -6, -12, 0, -5); g.bezierCurveTo(6, -12, 12, -2, 0, 7); g.fill(); g.stroke(); g.restore();
+        eyes(0, 0, 8, 6, blink, 0.2); cheeks(0, 11, 13, 4); smile(0, 14, 7, heal > 0.3 ? 0.6 : 0);
+        break;
+      }
+      case 'sunbloom': {
+        const glow = p ? clamp(1 - p.timer / 1.2, 0, 1) : 0;
+        if (glow > 0) { g.fillStyle = `rgba(255,230,120,${glow * 0.5})`; g.beginPath(); g.arc(0, -10, 52, 0, TAU); g.fill(); }
+        g.strokeStyle = '#2f7a1f'; g.lineWidth = 5; g.beginPath(); g.moveTo(0, 40); g.quadraticCurveTo(-6, 16, 0, -6); g.stroke();
+        g.fillStyle = '#5fbf3a'; g.strokeStyle = '#1f5f18'; g.lineWidth = 2.5; g.beginPath(); g.ellipse(-16, 26, 14, 6, -0.4, 0, TAU); g.fill(); g.stroke(); g.beginPath(); g.ellipse(16, 22, 14, 6, 0.4, 0, TAU); g.fill(); g.stroke();
+        g.save(); g.translate(0, -12); g.rotate(Math.sin(tt * 1.2 + seed) * 0.08);
+        g.fillStyle = '#ffd23a'; g.strokeStyle = '#b07a08'; g.lineWidth = 2.5;
+        for (let i = 0; i < 12; i++) { g.save(); g.rotate(i * TAU / 12); g.beginPath(); g.ellipse(0, -30, 8, 15, 0, 0, TAU); g.fill(); g.stroke(); g.restore(); }
+        g.fillStyle = rg(0, 0, 26, '#c8823a', '#7a4a1a'); g.strokeStyle = '#4a2a08'; g.lineWidth = 3; g.beginPath(); g.arc(0, 0, 22, 0, TAU); g.fill(); g.stroke();
+        g.fillStyle = 'rgba(255,220,150,0.35)'; for (let i = 0; i < 8; i++) { const a = i * 0.8; g.beginPath(); g.arc(Math.cos(a) * 14, Math.sin(a) * 14, 2, 0, TAU); g.fill(); }
+        eyes(0, -4, 8, 5.5, blink, 0.1); cheeks(0, 6, 12, 4); smile(0, 9, 7, glow > 0.5 ? 0.7 : 0);
+        g.restore();
+        break;
+      }
+      case 'bean': {
+        const dmg = p ? 1 - p.hp / p.maxHp : 0;
+        g.strokeStyle = '#2f7a1f'; g.lineWidth = 6; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(-8, 40); g.bezierCurveTo(-30, 10, 20, -10, -4, -60); g.stroke();
+        g.fillStyle = '#6fcc44'; g.strokeStyle = '#1f5f18'; g.lineWidth = 2.5;
+        [[-22, 18, -0.6], [16, -6, 0.5], [-14, -36, -0.4], [10, -54, 0.6]].forEach(([x, y, r]) => { g.beginPath(); g.ellipse(x, y, 13, 7, r, 0, TAU); g.fill(); g.stroke(); });
+        g.fillStyle = rg(0, 0, 34, '#d8ff9a', '#58b030'); g.strokeStyle = '#1f5f18'; g.lineWidth = 3.5;
+        g.beginPath(); g.ellipse(4, 6, 20, 36, 0.08, 0, TAU); g.fill(); g.stroke();
+        g.fillStyle = 'rgba(255,255,255,0.35)'; g.beginPath(); g.ellipse(-4, -8, 5, 14, 0.1, 0, TAU); g.fill();
+        if (dmg > 0.5) { g.fillStyle = '#fff3d6'; g.strokeStyle = '#a88a5a'; g.lineWidth = 2; g.save(); g.translate(14, -20); g.rotate(-0.5); rr(-10, -4, 20, 8, 3); g.fill(); g.stroke(); g.restore(); }
+        eyes(4, -4, 8, 6, blink || dmg > 0.75, 0.3); cheeks(4, 8, 12, 4); smile(4, 12, 7, dmg > 0.4 ? 0.5 : 0);
+        break;
+      }
+      case 'chili': {
+        const fuse = p ? p.fuse : -1; const swell = fuse >= 0 ? (1 - fuse / 0.8) * 0.3 + Math.sin(t * 40) * 0.03 : 0;
+        g.scale(1 + swell, 1 + swell);
+        if (fuse >= 0) { g.fillStyle = `rgba(255,140,40,${0.3 + swell})`; g.beginPath(); g.arc(0, 0, 48, 0, TAU); g.fill(); }
+        g.fillStyle = rg(-6, -4, 44, '#ff8a6a', '#d0201a'); g.strokeStyle = '#6e0f08'; g.lineWidth = 3.5;
+        g.beginPath(); g.moveTo(-14, -26); g.bezierCurveTo(-34, -10, -26, 30, 10, 40); g.bezierCurveTo(26, 44, 30, 36, 18, 30); g.bezierCurveTo(4, 20, 16, -10, 14, -26); g.quadraticCurveTo(0, -34, -14, -26); g.fill(); g.stroke();
+        g.fillStyle = 'rgba(255,255,255,0.45)'; g.beginPath(); g.ellipse(-14, -6, 4, 12, 0.2, 0, TAU); g.fill();
+        g.fillStyle = '#4fbf3a'; g.strokeStyle = '#1f5f18'; g.lineWidth = 2.5; g.beginPath(); g.ellipse(0, -30, 16, 7, 0, 0, TAU); g.fill(); g.stroke();
+        g.beginPath(); g.moveTo(0, -34); g.quadraticCurveTo(4, -46, 12, -48); g.stroke();
+        eyes(-2, -8, 8, 6, false, 0.3, true); smile(-2, 8, 7, fuse >= 0 ? 1 : 0.3);
+        break;
+      }
+      case 'kiwi': {
+        for (const [x, y, s_] of [[-22, 26, 1], [20, 28, 1], [0, 18, 0.9]]) {
+          g.save(); g.translate(x, y); g.scale(s_, s_ * 0.45);
+          g.fillStyle = '#7a5a2a'; g.beginPath(); g.arc(0, 0, 22, 0, TAU); g.fill();
+          g.fillStyle = rg(0, 0, 20, '#f4ffd0', '#7cc63a'); g.beginPath(); g.arc(0, 0, 18, 0, TAU); g.fill();
+          g.fillStyle = '#fff9e0'; g.beginPath(); g.arc(0, 0, 5, 0, TAU); g.fill();
+          g.fillStyle = '#2a1a0a'; for (let i = 0; i < 10; i++) { const a = i * TAU / 10; g.beginPath(); g.ellipse(Math.cos(a) * 10, Math.sin(a) * 10, 1.6, 2.6, a, 0, TAU); g.fill(); }
+          g.restore();
+        }
+        g.fillStyle = '#e8f0c8'; g.strokeStyle = '#4a5a20'; g.lineWidth = 1.5;
+        for (let i = 0; i < 10; i++) { const a = i * TAU / 10; const x = Math.cos(a) * 38, y = 26 + Math.sin(a) * 12; g.beginPath(); g.moveTo(x - 3, y); g.lineTo(x + Math.cos(a) * 6, y - 10); g.lineTo(x + 3, y); g.closePath(); g.fill(); g.stroke(); }
+        if (icon) eyes(0, 4, 8, 6, blink, 0); else eyes(0, 16, 7, 4.5, blink, 0);
+        break;
+      }
+      case 'cactus': {
+        g.fillStyle = '#c8a070'; g.strokeStyle = '#6a4a20'; g.lineWidth = 3; rr(-22, 24, 44, 16, 5); g.fill(); g.stroke();
+        g.fillStyle = rg(-4, -4, 40, '#b8f08a', '#3f9f4a'); g.strokeStyle = '#1f5a28'; g.lineWidth = 3.5;
+        g.beginPath(); g.ellipse(-26, -4, 8, 14, -0.2, 0, TAU); g.fill(); g.stroke();
+        g.beginPath(); g.ellipse(26, -12, 8, 14, 0.2, 0, TAU); g.fill(); g.stroke();
+        rr(-17, -40, 34, 66, 17); g.fill(); g.stroke();
+        g.fillStyle = '#fffbe6'; [[-10, -30], [10, -24], [-12, 4], [12, 10], [0, -40], [-28, -14], [28, -22]].forEach(([x, y]) => { g.beginPath(); g.moveTo(x - 1.5, y); g.lineTo(x, y - 6); g.lineTo(x + 1.5, y); g.fill(); });
+        g.fillStyle = '#ff7ab8'; for (let i = 0; i < 5; i++) { const a = i * TAU / 5; g.beginPath(); g.arc(Math.cos(a) * 5, -44 + Math.sin(a) * 5, 4, 0, TAU); g.fill(); }
+        g.fillStyle = '#ffe14a'; g.beginPath(); g.arc(0, -44, 3, 0, TAU); g.fill();
+        eyes(0, -14, 8, 6, blink, 0.5); cheeks(0, -3, 12, 4); smile(0, 1, 6, sq > 0.2 ? 0.9 : 0);
+        break;
+      }
+      case 'onion': {
+        const puff = p ? (p.puff || 0) : 0;
+        if (puff > 0) {
+          g.strokeStyle = `rgba(190,230,110,${puff})`; g.lineWidth = 4; g.lineCap = 'round';
+          for (let i = 0; i < 3; i++) { const yy = -20 + i * 18; g.beginPath(); g.moveTo(28, yy); g.bezierCurveTo(44, yy - 10, 52, yy + 10, 70 + (1 - puff) * 20, yy); g.stroke(); }
+        }
+        g.fillStyle = rg(-6, 0, 44, '#f6c8f0', '#a04aa8'); g.strokeStyle = '#4a1a5a'; g.lineWidth = 3.5;
+        g.beginPath(); g.moveTo(0, -38); g.bezierCurveTo(12, -26, 38, -14, 34, 12); g.bezierCurveTo(30, 38, -30, 38, -34, 12); g.bezierCurveTo(-38, -14, -12, -26, 0, -38); g.fill(); g.stroke();
+        g.strokeStyle = 'rgba(74,26,90,0.35)'; g.lineWidth = 2.5; for (const a of [-16, 16]) { g.beginPath(); g.moveTo(a * 0.2, -32); g.quadraticCurveTo(a * 1.5, 0, a * 0.6, 34); g.stroke(); }
+        g.strokeStyle = '#4fbf3a'; g.lineWidth = 4; g.lineCap = 'round';
+        g.beginPath(); g.moveTo(0, -38); g.lineTo(-6, -54); g.moveTo(0, -38); g.lineTo(6, -56); g.stroke();
+        eyes(0, 2, 9, 6, puff > 0 ? true : blink, 0.4); cheeks(0, 13, 15, 4.5); smile(0, 18, 8, puff > 0 ? 0.9 : 0.1);
+        break;
+      }
+      case 'starfruit': {
+        g.save(); g.rotate(Math.sin(tt * 1.6 + seed) * 0.06);
+        g.fillStyle = rg(-6, -6, 46, '#fff8b0', '#f2c01a'); g.strokeStyle = '#8a6208'; g.lineWidth = 3.5; g.lineJoin = 'round';
+        g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r_ = i % 2 ? 19 : 42; g.lineTo(Math.cos(a) * r_, Math.sin(a) * r_ + 4); } g.closePath(); g.fill(); g.stroke();
+        g.strokeStyle = 'rgba(138,98,8,0.35)'; g.lineWidth = 2; for (let i = 0; i < 5; i++) { const a = -Math.PI / 2 + i * TAU / 5; g.beginPath(); g.moveTo(0, 4); g.lineTo(Math.cos(a) * 34, Math.sin(a) * 34 + 4); g.stroke(); }
+        eyes(0, 0, 9, 6, blink, 0.4); cheeks(0, 11, 14, 4); smile(0, 14, 7, sq > 0.2 ? 0.9 : 0);
+        g.restore();
+        break;
+      }
+      case 'melon': {
+        g.fillStyle = '#3f9f34'; g.strokeStyle = '#1f5f18'; g.lineWidth = 3;
+        g.beginPath(); g.ellipse(-24, 32, 18, 7, -0.2, 0, TAU); g.fill(); g.stroke(); g.beginPath(); g.ellipse(24, 32, 18, 7, 0.2, 0, TAU); g.fill(); g.stroke();
+        g.fillStyle = rg(-6, -6, 46, '#a8f07a', '#2f8a2a'); g.strokeStyle = '#124a12'; g.lineWidth = 3.5;
+        g.beginPath(); g.ellipse(0, 4, 40, 33, 0, 0, TAU); g.fill(); g.stroke();
+        g.save(); g.beginPath(); g.ellipse(0, 4, 40, 33, 0, 0, TAU); g.clip();
+        g.strokeStyle = 'rgba(18,74,18,0.55)'; g.lineWidth = 5; for (const a of [-26, -9, 9, 26]) { g.beginPath(); g.moveTo(a, -32); g.quadraticCurveTo(a * 1.4, 4, a, 40); g.stroke(); }
+        g.restore();
+        g.strokeStyle = '#2f7a1f'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, -29); g.bezierCurveTo(6, -40, 16, -36, 12, -46); g.stroke();
+        g.fillStyle = 'rgba(255,255,255,0.4)'; g.beginPath(); g.ellipse(-18, -10, 6, 11, 0.5, 0, TAU); g.fill();
+        eyes(0, -2, 11, 7, blink, 0.4); cheeks(0, 11, 19, 5); smile(0, 14, 9, sq > 0.2 ? 1 : 0);
+        break;
+      }
+      case 'pumpkin': {
+        const dmg = p ? 1 - p.hp / p.maxHp : 0;
+        pumpkinBody(0, 6, 1, dmg);
+        eyes(0, 0, 11, 7, blink || dmg > 0.7, 0.3); cheeks(0, 12, 18, 5); smile(0, 16, 9, dmg > 0.4 ? 0.5 : 0);
+        break;
+      }
       case 'shovel': {
         g.rotate(-0.6);
         g.fillStyle = '#c98a4a'; g.strokeStyle = '#5a3a18'; g.lineWidth = 3; rr(-5, -40, 10, 46, 4); g.fill(); g.stroke();
@@ -473,6 +654,23 @@
         break;
       }
     }
+    if (shelled) { g.restore(); pumpkinFront(1 - p.shell / p.shellMax); }
+    g.restore();
+  }
+  function pumpkinBody(x, y, k, dmg, back) {
+    g.save(); g.translate(x, y); g.scale(k, k);
+    g.fillStyle = back ? rg(0, -6, 44, '#ffb860', '#c85a10') : rg(-6, -6, 44, '#ffd090', '#f07a1a'); g.strokeStyle = '#6a2a04'; g.lineWidth = 3.2;
+    for (const [ox, w] of [[-18, 20], [18, 20], [0, 22]]) { g.beginPath(); g.ellipse(ox, 0, w, 32, 0, 0, TAU); g.fill(); g.stroke(); }
+    g.fillStyle = '#4f8a2a'; g.strokeStyle = '#1f4a10'; g.lineWidth = 2.5; rr(-4, -40, 8, 12, 3); g.fill(); g.stroke();
+    if (dmg > 0.5) { g.strokeStyle = '#4a1a04'; g.lineWidth = 2; g.beginPath(); g.moveTo(-20, -16); g.lineTo(-12, -6); g.lineTo(-18, 4); g.stroke(); }
+    g.restore();
+  }
+  function pumpkinFront(dmg) {
+    g.save(); g.translate(0, 10);
+    g.fillStyle = rg(-6, 10, 50, '#ffd090', '#f07a1a'); g.strokeStyle = '#6a2a04'; g.lineWidth = 3.2;
+    g.beginPath(); g.moveTo(-52, 0); g.quadraticCurveTo(-50, 40, 0, 40); g.quadraticCurveTo(50, 40, 52, 0); g.quadraticCurveTo(0, 18, -52, 0); g.fill(); g.stroke();
+    g.strokeStyle = 'rgba(106,42,4,0.45)'; g.lineWidth = 2.5; for (const a of [-26, 0, 26]) { g.beginPath(); g.moveTo(a, 12); g.quadraticCurveTo(a * 1.1, 28, a * 0.9, 38); g.stroke(); }
+    if (dmg > 0.5) { g.strokeStyle = '#4a1a04'; g.lineWidth = 2; g.beginPath(); g.moveTo(18, 14); g.lineTo(26, 24); g.lineTo(20, 32); g.stroke(); }
     g.restore();
   }
 
@@ -536,10 +734,14 @@
   function addPlant(type, row, col) {
     const d = PLANTS[type];
     const hp = Math.round(d.hp * (1 + meta.upg.hp * 0.2));
-    const p = { type, row, col, x: col + 0.5, hp, maxHp: hp, timer: type === 'dewcap' ? 3.5 : rnd(0.2, 0.6), kick: 0, hurtT: 0, seed: Math.random(), pop: 0.4, fuse: type === 'bomb' ? 0.9 : -1, arm: type === 'potato' ? 9 : 0 };
+    const p = { type, row, col, x: col + 0.5, hp, maxHp: hp, timer: type === 'dewcap' ? 3.5 : type === 'sunbloom' ? 4.5 : rnd(0.2, 0.6), kick: 0, hurtT: 0, seed: Math.random(), pop: 0.4, fuse: type === 'bomb' ? 0.9 : type === 'chili' ? 0.8 : -1, arm: type === 'potato' ? 9 : 0 };
     plants.push(p);
     for (let i = 0; i < 10; i++) part(row, col + 0.5, { col: i % 2 ? '#7a5a2a' : '#5aa83a', sp: 2.2, life: 0.6, size: 0.06, grav: 6 });
     return p;
+  }
+  function putShell(p) {
+    p.shell = p.shellMax = Math.round(PLANTS.pumpkin.hp * (1 + meta.upg.hp * 0.2)); p.pop = 0.4;
+    for (let i = 0; i < 10; i++) part(p.row, p.x, { col: i % 2 ? '#ff9a2a' : '#ffd27a', sp: 2.2, life: 0.6, size: 0.06, grav: 6 });
   }
   function plantAt(row, col) { return plants.find(p => p.row === row && p.col === col); }
   function addEnemy(type, row, x = 9.5, small = false) {
@@ -600,8 +802,33 @@
       if (p.hp <= 0) { plants.splice(i, 1); for (let k = 0; k < 10; k++) part(p.row, p.x, { col: '#5aa83a', sp: 2.5, size: 0.07 }); Sound.squish(); continue; }
       const d = PLANTS[p.type];
       if (p.type === 'dewcap') { p.timer -= dt; if (p.timer <= 0) { p.timer = 10; spawnDew(p.row, p.x, 25); Sound.tone(880, 0.1, 'sine', 0.12, 1320); } continue; }
+      if (p.type === 'sunbloom') { p.timer -= dt; if (p.timer <= 0) { p.timer = 11; spawnDew(p.row, p.x, 50); Sound.tone(660, 0.12, 'sine', 0.14, 1320); } continue; }
       if (p.type === 'bomb') { p.fuse -= dt; if (p.fuse <= 0) { explode(p); plants.splice(i, 1); } continue; }
-      if (p.type === 'bramble') { continue; }
+      if (p.type === 'chili') { p.fuse -= dt; if (p.fuse <= 0) { chiliPuff(p); plants.splice(i, 1); } continue; }
+      if (TRAPS[p.type] || p.type === 'garlic' || p.type === 'bean' || p.type === 'pumpkin') { continue; }
+      if (p.type === 'lettuce') {
+        p.timer -= dt;
+        if (p.timer <= 0) {
+          p.timer = 1;
+          for (const q of plants) if (q !== p && Math.abs(q.row - p.row) <= 1 && Math.abs(q.col - p.col) <= 1 && q.hp < q.maxHp && q.hp > 0 && !TRAPS[q.type]) {
+            q.hp = Math.min(q.maxHp, q.hp + 14 + q.maxHp * 0.012); p.kick = 0.6;
+            if (Math.random() < 0.6) part(q.row, q.x, { col: '#8dff8a', sp: 1, size: 0.05, up: 2.2, grav: -1, life: 0.6, star: true });
+          }
+        }
+        continue;
+      }
+      if (p.type === 'onion') {
+        p.timer -= dt; p.puff = Math.max(0, (p.puff || 0) - dt);
+        if (p.timer <= 0) {
+          const near = enemies.filter(e => !e.dead && e.row === p.row && e.x - p.x > -0.15 && e.x - p.x < 1.6 && e.type !== 'king' && e.jump <= 0);
+          if (near.length) {
+            p.timer = 3.5; p.puff = 0.8; p.kick = 1; Sound.noise(0.35, 0.15, 500, 0.7);
+            for (const e of near) { e.x = Math.min(9.3, e.x + 1.2); e.eating = null; e.slowT = Math.max(e.slowT, 0.6); damage(e, 10, 'quiet'); }
+            for (let k = 0; k < 14; k++) part(p.row, p.x + 0.4 + k * 0.08, { col: k % 2 ? '#d8f59a' : '#b6e07a', sp: 1.6, size: rnd(0.05, 0.1), up: 0.6, grav: -0.5, life: 0.8 });
+          } else p.timer = 0.2;
+        }
+        continue;
+      }
       if (p.type === 'potato') {
         if (p.arm > 0) { p.arm -= dt; if (p.arm <= 0) { p.pop = 0.4; Sound.tone(520, 0.12, 'sine', 0.15, 880); } continue; }
         if (enemies.some(e => !e.dead && e.row === p.row && Math.abs(e.x - p.x) < 0.7 && e.jump <= 0)) {
@@ -615,12 +842,17 @@
       if (p.type === 'cabbage') continue;
       p.timer -= dt;
       if (p.timer <= 0) {
-        const target = enemies.find(e => !e.dead && e.row === p.row && e.x > p.x - 0.1 && e.x < 9.4);
+        const target = enemies.find(e => !e.dead && (p.type === 'starfruit' ? Math.abs(e.row - p.row) <= 1 : e.row === p.row) && e.x > p.x - 0.1 && e.x < 9.4);
         if (target) {
           p.timer = d.rate; p.kick = 1;
-          if (p.type === 'tomato') {
-            const tx = Math.max(target.x - target.x * 0, target.x) - (ENEMIES[target.type].spd * 0.9);
-            shots.push({ kind: 'tomato', row: p.row, x: p.x, x0: p.x, x1: Math.max(p.x + 0.3, tx), t: 0, dur: 0.9, dmg: d.dmg }); Sound.lob();
+          if (p.type === 'tomato' || p.type === 'melon') {
+            const tx = target.x - (ENEMIES[target.type].spd * 0.9);
+            shots.push({ kind: p.type, row: p.row, x: p.x, x0: p.x, x1: Math.max(p.x + 0.3, tx), t: 0, dur: p.type === 'melon' ? 1.0 : 0.9, dmg: d.dmg }); Sound.lob();
+          } else if (p.type === 'starfruit') {
+            for (const r of [p.row - 1, p.row, p.row + 1]) if (r >= 0 && r < ROWS) shots.push({ kind: 'star', row: r, x: p.x + 0.25, dmg: d.dmg, spd: 6 });
+            Sound.shoot();
+          } else if (p.type === 'cactus') {
+            shots.push({ kind: 'needle', row: p.row, x: p.x + 0.3, dmg: d.dmg, spd: 7.5, hit: [] }); Sound.shoot();
           } else {
             shots.push({ kind: p.type === 'frost' ? 'mint' : p.type === 'corn' ? 'kernel' : 'seed', row: p.row, x: p.x + 0.3, dmg: d.dmg, spd: p.type === 'corn' ? 8 : 6.5 });
             if (p.type === 'peatwin') shots.push({ kind: 'seed', row: p.row, x: p.x + 0.02, dmg: d.dmg, spd: 6.5 });
@@ -632,19 +864,24 @@
     // shots
     for (let i = shots.length - 1; i >= 0; i--) {
       const s = shots[i];
-      if (s.kind === 'tomato') {
+      if (s.kind === 'tomato' || s.kind === 'melon') {
         s.t += dt; const k = s.t / s.dur; s.x = lerp(s.x0, s.x1, k);
         if (k >= 1) {
-          let hit = false;
-          for (const e of enemies) if (!e.dead && e.row === s.row && Math.abs(e.x - s.x1) < 0.75) { damage(e, s.dmg, 'quiet'); hit = true; }
-          for (let j = 0; j < 12; j++) part(s.row, s.x1, { col: j % 2 ? '#e0301a' : '#ff9a7a', sp: 3, size: 0.07, up: 1 });
+          const big = s.kind === 'melon';
+          for (const e of enemies) if (!e.dead) {
+            if (e.row === s.row && Math.abs(e.x - s.x1) < (big ? 1.0 : 0.75)) damage(e, s.dmg, 'quiet');
+            else if (big && Math.abs(e.row - s.row) === 1 && Math.abs(e.x - s.x1) < 0.8) damage(e, s.dmg * 0.5, 'quiet');
+          }
+          for (let j = 0; j < (big ? 20 : 12); j++) part(s.row, s.x1, { col: big ? (j % 3 === 0 ? '#ff5a6a' : j % 3 === 1 ? '#7ad04a' : '#2f8a2a') : (j % 2 ? '#e0301a' : '#ff9a7a'), sp: big ? 4 : 3, size: big ? 0.09 : 0.07, up: 1 });
+          if (big) shake = Math.max(shake, 0.12);
           Sound.splat(); shots.splice(i, 1);
         }
         continue;
       }
       s.x += s.spd * dt;
       if (s.x > 9.8) { shots.splice(i, 1); continue; }
-      const e = enemies.find(e => !e.dead && e.row === s.row && Math.abs(e.x - s.x) < 0.28 && e.jump <= 0);
+      const e = enemies.find(e => !e.dead && e.row === s.row && Math.abs(e.x - s.x) < 0.28 && e.jump <= 0 && !(s.hit && s.hit.includes(e)));
+      if (e && s.kind === 'needle') { damage(e, s.dmg); s.hit.push(e); part(s.row, s.x, { col: '#eaffd0', sp: 1.5, size: 0.04, life: 0.3 }); continue; }
       if (e) {
         damage(e, s.dmg);
         if (s.kind === 'mint') { e.slowT = 3.2; Sound.freeze(); }
@@ -660,12 +897,25 @@
       const sp = d.spd * (e.slowT > 0 ? 0.5 : 1) * (e.small ? 1.1 : 1);
       if (e.jump > 0) { e.jump -= dt; e.x -= dt * 1.4; continue; }
       // bramble prickles
-      const br = plants.find(p => p.type === 'bramble' && p.row === e.row && Math.abs(p.x - e.x) < 0.55);
-      if (br) { e.bram -= dt; if (e.bram <= 0) { e.bram = 0.5; damage(e, 14, 'quiet'); part(e.row, e.x, { col: '#f4f0d8', sp: 1.5, size: 0.04, life: 0.3 }); } }
-      const food = plants.find(p => p.type !== 'bramble' && p.row === e.row && e.x - p.x < 0.62 && e.x - p.x > -0.1);
-      if (food && e.type === 'hopper' && !e.jumped) { e.jumped = true; e.jump = 0.7; Sound.tone(300, 0.2, 'sine', 0.2, 700); continue; }
+      if (e.vr == null) e.vr = e.row; e.vr += (e.row - e.vr) * Math.min(1, dt * 6);
+      const br = plants.find(p => TRAPS[p.type] && p.row === e.row && Math.abs(p.x - e.x) < 0.55);
+      if (br) { e.bram -= dt; if (e.bram <= 0) { e.bram = 0.5; damage(e, br.type === 'kiwi' ? 32 : 14, 'quiet'); part(e.row, e.x, { col: br.type === 'kiwi' ? '#9be04a' : '#f4f0d8', sp: 1.5, size: 0.04, life: 0.3 }); } }
+      const food = plants.find(p => !TRAPS[p.type] && p.row === e.row && e.x - p.x < 0.62 && e.x - p.x > -0.1);
+      if (food && e.type === 'hopper' && !e.jumped && food.type !== 'bean') { e.jumped = true; e.jump = 0.7; Sound.tone(300, 0.2, 'sine', 0.2, 700); continue; }
+      if (food && food.type === 'garlic' && e.type !== 'king') {
+        e.garlic = (e.garlic || 0) + dt;
+        if (e.garlic > 0.7) {
+          e.garlic = 0; food.hp -= d.bite * 0.5; food.hurtT = 0.2;
+          const opts = [e.row - 1, e.row + 1].filter(r => r >= 0 && r < ROWS);
+          e.row = opts.length === 1 ? opts[0] : opts[Math.floor(Math.random() * 2)]; e.eating = null; e.x = Math.max(e.x, food.x + 0.65);
+          Sound.tone(700, 0.15, 'sine', 0.12, 300); floatTxt(e.vr, e.x, 'Phew!', '#f0e8ff');
+          for (let j = 0; j < 8; j++) part(food.row, food.x + 0.4, { col: '#f6f0ff', sp: 1.6, size: 0.06, up: 0.5, life: 0.6 });
+          continue;
+        }
+      }
       if (food) {
-        e.eating = food; const bite = d.bite * dt * (e.slowT > 0 ? 0.5 : 1);
+        e.eating = food; let bite = d.bite * dt * (e.slowT > 0 ? 0.5 : 1);
+        if (food.shell > 0) { const a = Math.min(food.shell, bite); food.shell -= a; bite -= a; if (food.shell <= 0) { for (let j = 0; j < 10; j++) part(food.row, food.x, { col: '#ff9a2a', sp: 2.5, size: 0.07 }); Sound.pop(); } }
         food.hp -= bite; food.hurtT = 0.1; Sound.munch();
         if (Math.random() < dt * 4) part(food.row, food.x, { col: '#7fd35a', sp: 1.5, size: 0.04, life: 0.4 });
       } else {
@@ -716,6 +966,12 @@
     floatTxt(p.row, p.x, 'SPLASH!', '#ffd2e6');
   }
 
+  function chiliPuff(p) {
+    Sound.boom(); shake = 0.35;
+    for (const e of enemies) if (!e.dead && e.row === p.row) damage(e, e.type === 'king' ? 900 : 1300, 'quiet');
+    for (let i = 0; i < 46; i++) part(p.row + rnd(-0.25, 0.25), rnd(0.2, 9.2), { col: ['#ff6a2a', '#ffb02a', '#ffe14a', '#ffffff'][i % 4], sp: 2.2, size: rnd(0.07, 0.14), up: 1.5, grav: -1, life: 0.9 });
+    floatTxt(p.row, p.x + 1.5, 'SPICY!', '#ffe0a0');
+  }
   function collectDrop(dr) { if (dr.fly >= 0) return; dr.fly = 0; const [sx, sy] = dropPos(dr); dr.sx = sx; dr.sy = sy; Sound.collect(); floatTxt(dr.row, dr.x, '+' + dr.val, '#bff3ff'); }
   function dropPos(dr) {
     const [x, y] = scr(dr.row, dr.x);
@@ -809,7 +1065,8 @@
       const c = cellAt(hover.x, hover.y);
       if (c) {
         const [x, y] = cellRect(c.row, c.col);
-        const ok = sel === 'shovel' ? !!plantAt(c.row, c.col) : !plantAt(c.row, c.col);
+        const ex_ = plantAt(c.row, c.col);
+        const ok = sel === 'shovel' ? !!ex_ : sel === 'pumpkin' ? (!ex_ || SHELLABLE(ex_)) : !ex_;
         g.fillStyle = ok ? 'rgba(255,255,255,0.25)' : 'rgba(255,60,60,0.2)'; g.fillRect(x, y, cl, cl);
         if (ok && sel !== 'shovel') { const [sx, sy] = scr(c.row, c.col + 0.5); g.globalAlpha = 0.5; withCell(sx, sy, cl, () => drawPlant(sel, null, true)); g.globalAlpha = 1; }
       }
@@ -817,17 +1074,32 @@
     // collect draw list
     const list = [];
     for (const p of plants) { const [x, y] = scr(p.row, p.x); list.push({ y: y - (p.type === 'bramble' ? cl : 0), f: () => withCell(x, y, cl * (1 + p.pop * 0.6 * Math.sin(p.pop * 20)), () => drawPlant(p.type, p)) }); }
-    for (const e of enemies) { const [x, y] = scr(e.row, e.x); const k = e.spawnT > 0 ? 0.6 : 1; list.push({ y: y + 1, f: () => { withCell(x, y, cl * k, () => drawEnemy(e)); if (e.type === 'king' || (e.hp < e.maxHp && e.maxHp > 300)) hpBar(x, y - cl * (e.type === 'king' ? 1.25 : 0.6), cl * (e.type === 'king' ? 1.2 : 0.6), e.hp / e.maxHp); } }); }
+    for (const e of enemies) { const [x, y] = scr(e.vr == null ? e.row : e.vr, e.x); const k = e.spawnT > 0 ? 0.6 : 1; list.push({ y: y + 1, f: () => { withCell(x, y, cl * k, () => drawEnemy(e)); if (e.type === 'king' || (e.hp < e.maxHp && e.maxHp > 300)) hpBar(x, y - cl * (e.type === 'king' ? 1.25 : 0.6), cl * (e.type === 'king' ? 1.2 : 0.6), e.hp / e.maxHp); } }); }
     list.sort((a, b) => a.y - b.y);
     for (const it of list) it.f();
     // shots
     for (const s of shots) {
       let [x, y] = scr(s.row, s.x);
-      if (s.kind === 'tomato') {
-        const k = s.t / s.dur, h = Math.sin(k * Math.PI) * cl * 1.2;
+      if (s.kind === 'tomato' || s.kind === 'melon') {
+        const k = s.t / s.dur, h = Math.sin(k * Math.PI) * cl * (s.kind === 'melon' ? 1.5 : 1.2);
         if (!lay.portrait) y -= h; else x += h * 0.5, y -= 0;
+        if (s.kind === 'melon') {
+          const r = cl * 0.17;
+          g.fillStyle = rg(x, y, r * 1.1, '#a8f07a', '#2f8a2a'); g.strokeStyle = '#124a12'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.stroke();
+          g.strokeStyle = 'rgba(18,74,18,0.6)'; g.lineWidth = 2.5; g.beginPath(); g.moveTo(x - r * 0.4, y - r * 0.9); g.quadraticCurveTo(x - r * 0.7, y, x - r * 0.4, y + r * 0.9); g.moveTo(x + r * 0.4, y - r * 0.9); g.quadraticCurveTo(x + r * 0.7, y, x + r * 0.4, y + r * 0.9); g.stroke();
+          continue;
+        }
         g.fillStyle = rg(x, y, cl * 0.13, '#ff9a7a', '#d62a1a'); g.strokeStyle = '#6e0f08'; g.lineWidth = 2; g.beginPath(); g.arc(x, y, cl * 0.12, 0, TAU); g.fill(); g.stroke();
         g.fillStyle = '#4fbf3a'; g.beginPath(); g.arc(x, y - cl * 0.1, cl * 0.04, 0, TAU); g.fill();
+        continue;
+      }
+      if (s.kind === 'needle') {
+        y -= cl * 0.12; g.strokeStyle = '#2f7a1f'; g.lineWidth = Math.max(2, cl * 0.03); g.lineCap = 'round';
+        g.beginPath(); if (!lay.portrait) { g.moveTo(x - cl * 0.16, y); g.lineTo(x + cl * 0.1, y); } else { g.moveTo(x, y + cl * 0.16); g.lineTo(x, y - cl * 0.1); } g.stroke();
+        continue;
+      }
+      if (s.kind === 'star') {
+        y -= cl * 0.12; g.save(); g.translate(x, y); g.rotate(t * 8); g.fillStyle = '#ffe14a'; g.strokeStyle = '#8a6208'; g.lineWidth = 1.5; star(cl * 0.1); g.stroke(); g.restore();
         continue;
       }
       y -= cl * 0.12;
@@ -850,7 +1122,7 @@
       let x, y;
       if (dr.fly >= 0) { const k = dr.fly * dr.fly; x = lerp(dr.sx, dewIcon.x, k); y = lerp(dr.sy, dewIcon.y, k); }
       else[x, y] = dropPos(dr);
-      const s = cl * 0.24 * (dr.fly >= 0 ? 1 - dr.fly * 0.4 : 1);
+      const s = cl * (dr.val >= 50 ? 0.31 : 0.24) * (dr.fly >= 0 ? 1 - dr.fly * 0.4 : 1);
       drawDrop(x, y, s, dr.life < 2 && dr.fly < 0 ? 0.5 + 0.5 * Math.sin(t * 16) : 1);
     }
     // floats
@@ -1065,12 +1337,97 @@
     }
     button('back', W / 2 - 80, H - 76, 160, 54, 'BACK', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: 22 });
   }
+  function squadToggle(k) {
+    squadInfo = k;
+    if (k === squadTry) return;
+    const i = squadSel.indexOf(k), n = slotsFor(squadL);
+    if (i >= 0) { squadSel.splice(i, 1); Sound.click(); return; }
+    if (squadSel.length >= n) { Sound.deny(); showToast('Team is full — tap a veggie to take it out'); return; }
+    squadSel.push(k); squadSel.sort((a, b) => squadPool.indexOf(a) - squadPool.indexOf(b)); Sound.plant();
+  }
+  function miniCard(k, x, y, s, o = {}) {
+    g.save();
+    g.fillStyle = 'rgba(0,0,0,0.25)'; rr(x, y + 3, s, s * 1.15, 10); g.fill();
+    const gr = g.createLinearGradient(0, y, 0, y + s); gr.addColorStop(0, o.tryIt ? '#f0e0ff' : '#fff6d6'); gr.addColorStop(1, o.tryIt ? '#c8a8ff' : '#f2d08a');
+    g.fillStyle = gr; rr(x, y, s, s * 1.15, 10); g.fill();
+    g.strokeStyle = o.hi ? '#ffffff' : o.tryIt ? '#5a2ea0' : '#8a5a18'; g.lineWidth = o.hi ? 4 : 2.5; g.stroke();
+    g.save(); rr(x, y, s, s * 1.15, 10); g.clip();
+    withCell(x + s / 2, y + s * 0.5, s * 0.8, () => drawPlant(k, null, true));
+    g.fillStyle = 'rgba(80,50,10,0.75)'; g.fillRect(x, y + s * 0.9, s, s * 0.25);
+    txt(String(PLANTS[k].cost), x + s / 2 + s * 0.06, y + s * 1.03, s * 0.17, '#fff', 'center', null);
+    drawDrop(x + s / 2 - s * 0.2 - String(PLANTS[k].cost).length * s * 0.03, y + s * 1.03, s * 0.06);
+    if (o.dim) { g.fillStyle = 'rgba(40,30,20,0.55)'; g.fillRect(x, y, s, s * 1.15); }
+    g.restore();
+    if (o.check) { g.fillStyle = '#4caf3a'; g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(x + s - 8, y + 8, 10, 0, TAU); g.fill(); g.stroke(); txt('✓', x + s - 8, y + 9, 13, '#fff', 'center', null); }
+    g.restore();
+  }
+  function renderSquad() {
+    renderMenuBg(); overlay(0.6);
+    buttons = [];
+    const L = squadL, Wd = WORLDS[worldOf(L)], n = slotsFor(L);
+    const ts = Math.min(30, W * 0.06);
+    txt('Level ' + L + ' • ' + Wd.name, W / 2, Math.max(28, H * 0.05), ts, '#fff6c0');
+    // enemies of the level
+    const en = enemiesOfLevel(L);
+    const es = Math.min(52, H * 0.065, (W - 40) / (en.length + 2));
+    let y = Math.max(28, H * 0.05) + ts * 0.9;
+    txt('Slimes coming:', W / 2, y + 4, Math.min(16, W * 0.035), '#fff', 'center', null, 800);
+    y += 14;
+    en.forEach((k, i) => { const x = W / 2 + (i - (en.length - 1) / 2) * (es + 8); withCell(x, y + es * 0.55, es * 0.85, () => drawEnemy({ type: k, seed: i, eating: null, slowT: 0, flash: 0, jump: 0, armor: 100 })); });
+    y += es + 12;
+    // team slots
+    const total = n + (squadTry ? 1 : 0);
+    const ss = Math.min(58, H * 0.072, (W - 30) / total - 6);
+    txt('Your team  ' + squadSel.length + ' / ' + n, W / 2, y + 6, Math.min(18, W * 0.04), '#ffe14a', 'center', 'rgba(60,40,0,0.8)');
+    y += 18;
+    const sx0 = W / 2 - (total * (ss + 6) - 6) / 2;
+    for (let i = 0; i < total; i++) {
+      const x = sx0 + i * (ss + 6);
+      const k = i < n ? squadSel[i] : squadTry;
+      if (!k) { g.fillStyle = 'rgba(255,255,255,0.15)'; rr(x, y, ss, ss * 1.15, 10); g.fill(); g.strokeStyle = 'rgba(255,255,255,0.5)'; g.lineWidth = 2; g.setLineDash([5, 4]); g.stroke(); g.setLineDash([]); continue; }
+      miniCard(k, x, y, ss, { tryIt: i >= n });
+      if (i < n) buttons.push({ id: 'sq_' + k, x, y, w: ss, h: ss * 1.15 });
+    }
+    y += ss * 1.15 + 16;
+    // pool grid
+    const nt = nextLocked(L);
+    const items = squadPool.slice(); if (nt && !squadTry) items.push('#try');
+    const bottomH = 76 + 58 + 40;
+    const cols = W > H ? Math.min(11, Math.max(6, Math.floor((W - 40) / 84))) : 5;
+    const rows = Math.ceil(items.length / cols);
+    const cs = Math.min(76, (W - 30) / cols - 8, (H - y - bottomH) / rows / 1.15 - 8);
+    const gx0 = W / 2 - (cols * (cs + 8) - 8) / 2;
+    items.forEach((k, i) => {
+      const x = gx0 + (i % cols) * (cs + 8), yy = y + Math.floor(i / cols) * (cs * 1.15 + 8);
+      if (k === '#try') {
+        miniCard(nt, x, yy, cs, { tryIt: true, dim: true });
+        txt('🔒 Lv ' + LATE_UNLOCK.find(e => e[0] === nt)[1], x + cs / 2, yy + cs * 0.22, cs * 0.17, '#fff', 'center', 'rgba(40,10,90,0.9)');
+        buttons.push({ id: 'sq_info_' + nt, x, y: yy, w: cs, h: cs * 1.15 });
+        return;
+      }
+      const on = squadSel.includes(k);
+      miniCard(k, x, yy, cs, { dim: on, check: on, hi: squadInfo === k });
+      buttons.push({ id: 'sq_' + k, x, y: yy, w: cs, h: cs * 1.15 });
+    });
+    y += rows * (cs * 1.15 + 8) + 4;
+    // info line
+    const info = squadInfo && PLANTS[squadInfo] ? squadInfo : null;
+    if (info) txt(PLANTS[info].name + ' — ' + PLANTS[info].desc, W / 2, Math.min(y + 12, H - bottomH + 18), Math.min(16, W * 0.036), '#fff', 'center', 'rgba(20,40,10,0.9)', 800);
+    else txt('Tap veggies to add or remove them', W / 2, Math.min(y + 12, H - bottomH + 18), Math.min(15, W * 0.034), 'rgba(255,255,255,0.85)', 'center', null, 700);
+    // try-for-free (rewarded)
+    const by = H - 76;
+    if (nt && !squadTry) adButton('ad_try', 'try_plant', W / 2 - Math.min(170, W * 0.45), by - 54, Math.min(340, W * 0.9), 44, '▶  Try ' + PLANTS[nt].name + ' now');
+    const bw = Math.min(150, (W - 40) / 3 - 8);
+    button('squad_back', W / 2 - bw * 1.5 - 10, by, bw, 54, 'BACK', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: Math.min(20, bw * 0.17) });
+    button('squad_rec', W / 2 - bw / 2, by, bw, 54, 'BEST TEAM', { color: ['#9fd8ff', '#3a8ad6'], stroke: '#123a6a', ts: 'rgba(10,30,70,0.9)', fs: Math.min(18, bw * 0.13) });
+    button('squad_go', W / 2 + bw / 2 + 10, by, bw, 54, 'START!', { color: squadSel.length ? ['#9de07a', '#4caf3a'] : ['#ccc', '#999'], stroke: '#1f5f18', ts: 'rgba(20,70,10,0.9)', fs: Math.min(22, bw * 0.17) });
+  }
   function renderShop() {
     renderMenuBg(); overlay(0.6);
     buttons = [];
     txt('Upgrades', W / 2, Math.max(40, H * 0.09), Math.min(40, W * 0.08), '#fff6c0');
     coinsLabel(16, 16);
-    const w = Math.min(W * 0.9, 520), h = Math.min(H * 0.14, 88), x = (W - w) / 2;
+    const w = Math.min(W * 0.9, 520), h = Math.min(H * 0.112, 80, (H * 0.83 - 140) / 5 - 12), x = (W - w) / 2;
     UPGRADES.forEach((u, i) => {
       const y = H * 0.17 + i * (h + 12);
       g.fillStyle = 'rgba(255,250,230,0.92)'; rr(x, y, w, h, 16); g.fill(); g.strokeStyle = '#8a5208'; g.lineWidth = 3; g.stroke();
@@ -1082,7 +1439,18 @@
       if (lv >= MAXUP) txt('MAX', x + w - bw / 2 - 14, y + h / 2, h * 0.28, '#4caf3a', 'center', null);
       else { const c = upCost(lv); button('up_' + u.id, x + w - bw - 14, y + h * 0.2, bw, h * 0.6, '● ' + c, { color: meta.coins >= c ? ['#ffe36a', '#ffb020'] : ['#cccccc', '#999999'], fs: h * 0.24 }); }
     });
-    adButton('ad_shop', 'shop_coins', W / 2 - Math.min(150, W * 0.4), H * 0.17 + 4 * (h + 12) + 4, Math.min(300, W * 0.8), 50, '▶  Free coins +' + shopAdAmount());
+    { // Seed Pouch: extra team slots
+      const y = H * 0.17 + 4 * (h + 12), n = meta.slotBuy || 0;
+      g.fillStyle = 'rgba(240,250,255,0.92)'; rr(x, y, w, h, 16); g.fill(); g.strokeStyle = '#123a6a'; g.lineWidth = 3; g.stroke();
+      txt('Seed Pouch', x + 18, y + h * 0.32, h * 0.26, '#123a6a', 'left', null);
+      txt('+1 team slot', x + 18, y + h * 0.62, h * 0.19, '#3a5a7a', 'left', null, 700);
+      txt('free at Lv 40 & 70', x + 18 + 52, y + h * 0.82, h * 0.14, '#3a5a7a', 'left', null, 700);
+      for (let k = 0; k < 2; k++) { g.fillStyle = k < n ? '#5aa8ff' : 'rgba(0,0,0,0.15)'; rr(x + 18 + k * 22, y + h * 0.78, 18, 8, 4); g.fill(); }
+      const bw = Math.min(140, w * 0.3);
+      if (n >= 2) txt('MAX', x + w - bw / 2 - 14, y + h / 2, h * 0.28, '#3a8ad6', 'center', null);
+      else { const c = SLOT_COST[n]; button('buy_slot', x + w - bw - 14, y + h * 0.2, bw, h * 0.6, '● ' + c, { color: meta.coins >= c ? ['#ffe36a', '#ffb020'] : ['#cccccc', '#999999'], fs: h * 0.24 }); }
+    }
+    adButton('ad_shop', 'shop_coins', W / 2 - Math.min(150, W * 0.4), H * 0.17 + 5 * (h + 12) + 4, Math.min(300, W * 0.8), 50, '▶  Free coins +' + shopAdAmount());
     button('back', W / 2 - 80, H - 76, 160, 54, 'BACK', { color: ['#d8e2f0', '#8a98b0'], stroke: '#3a4458', ts: 'rgba(30,40,60,0.9)', fs: 22 });
   }
   function renderEnd() {
@@ -1152,28 +1520,36 @@
     const ex = plantAt(row, col);
     if (sel === 'shovel') { if (ex) { plants.splice(plants.indexOf(ex), 1); Sound.squish(); for (let i = 0; i < 8; i++) part(row, col + 0.5, { col: '#7a5a2a', sp: 2, size: 0.06 }); sel = null; } return; }
     const d = PLANTS[sel];
-    if (ex) { Sound.deny(); return; }
+    if (ex && !(sel === 'pumpkin' && SHELLABLE(ex))) { Sound.deny(); if (sel === 'pumpkin') showToast('Pumpkin fits over a veggie or on grass'); return; }
     if (G.dew < d.cost || G.cds[sel] > 0) { Sound.deny(); sel = null; return; }
     G.dew -= d.cost; G.cds[sel] = d.cd * (1 - meta.upg.cd * 0.1);
-    addPlant(sel, row, col); Sound.plant();
+    if (ex) { putShell(ex); } else addPlant(sel, row, col);
+    Sound.plant();
     sel = null;
   }
   function onButton(id) {
     Sound.click();
     if (id === 'mute') { Sound.toggle(); return; }
-    if (id === 'play') { newLevel(Math.min(meta.unlocked, NLEVELS)); return; }
+    if (id === 'play') { startLevel(Math.min(meta.unlocked, NLEVELS)); return; }
     if (id === 'levels') { levelPage = Math.max(0, worldOf(Math.min(meta.unlocked, NLEVELS))); setState('levels'); return; }
     if (id === 'wprev') { levelPage = Math.max(0, levelPage - 1); return; }
     if (id === 'wnext') { levelPage = Math.min(WORLDS.length - 1, levelPage + 1); return; }
     if (id === 'shop') { setState('shop'); return; }
     if (id === 'back' || id === 'menu') { setState('menu'); paused = false; return; }
-    if (id.startsWith('lv')) { newLevel(+id.slice(2)); return; }
+    if (id.startsWith('lv')) { startLevel(+id.slice(2)); return; }
+    if (id.startsWith('sq_info_')) { squadInfo = id.slice(8); return; }
+    if (id.startsWith('sq_')) { squadToggle(id.slice(3)); return; }
+    if (id === 'squad_rec') { squadSel = recommend(squadL, squadPool, slotsFor(squadL)); squadSel.sort((a, b) => squadPool.indexOf(a) - squadPool.indexOf(b)); showToast('Recommended team!'); return; }
+    if (id === 'squad_go') { if (!squadSel.length) { Sound.deny(); return; } meta.squad = squadSel.slice(); meta.save(); newLevel(squadL, squadSel, squadTry); return; }
+    if (id === 'squad_back') { setState('menu'); return; }
+    if (id === 'ad_try') { const k = nextLocked(squadL); if (k) Ads.rewarded('try_plant').then(ok => { if (ok) { squadTry = k; squadInfo = k; Sound.win(); showToast(PLANTS[k].name + ' joins for this level!'); } }); return; }
+    if (id === 'buy_slot') { const n = meta.slotBuy || 0, c = SLOT_COST[n]; if (n < 2 && meta.coins >= c) { meta.coins -= c; meta.slotBuy = n + 1; meta.save(); Sound.win(); showToast('+1 team slot!'); } else Sound.deny(); return; }
     if (id.startsWith('up_')) { const u = id.slice(3), lv = meta.upg[u], c = upCost(lv); if (lv < MAXUP && meta.coins >= c) { meta.coins -= c; meta.upg[u]++; meta.save(); Sound.win(); } else Sound.deny(); return; }
     if (id === 'pause') { setState('pause'); return; }
     if (id === 'resume') { setState('play'); return; }
-    if (id === 'restart') { newLevel(level); return; }
-    if (id === 'retry') { Ads.interstitial('between_levels').then(() => newLevel(level)); return; }
-    if (id === 'next') { Ads.interstitial('between_levels').then(() => newLevel(Math.min(level + 1, NLEVELS))); return; }
+    if (id === 'restart') { newLevel(level, lastSquad && lastSquad.squad, lastSquad && lastSquad.tryK); return; }
+    if (id === 'retry') { Ads.interstitial('between_levels').then(() => startLevel(level)); return; }
+    if (id === 'next') { Ads.interstitial('between_levels').then(() => startLevel(Math.min(level + 1, NLEVELS))); return; }
     if (id === 'daily') { if (!daily.claimed) { daily.claimed = true; meta.coins += dailyAmount(); meta.save(); store.set('daily', daily); Sound.win(); showToast('+' + dailyAmount() + ' coins!'); } return; }
     if (id === 'ad_daily') { Ads.rewarded('daily_x2').then(ok => { if (ok) { daily.doubled = true; meta.coins += dailyAmount(); meta.save(); store.set('daily', daily); Sound.win(); showToast('+' + dailyAmount() + ' bonus coins!'); } }); return; }
     if (id === 'ad_shop') { Ads.rewarded('shop_coins').then(ok => { if (ok) { const a = shopAdAmount(); meta.coins += a; meta.save(); Sound.win(); showToast('+' + a + ' coins!'); } }); return; }
@@ -1208,6 +1584,7 @@
     } else if (state === 'menu') renderMenu();
     else if (state === 'levels') renderLevels();
     else if (state === 'shop') renderShop();
+    else if (state === 'squad') renderSquad();
     else if (state === 'win' || state === 'lose') renderEnd();
     else if (state === 'pause') renderPause();
     if (toast && state !== 'play') { g.globalAlpha = clamp(toast.t, 0, 1); g.fillStyle = 'rgba(20,40,20,0.7)'; rr(W / 2 - 170, H * 0.5 - 22, 340, 44, 22); g.fill(); txt(toast.txt, W / 2, H * 0.5, 18, '#fff'); g.globalAlpha = 1; }
@@ -1221,6 +1598,7 @@
   window.__vb = {
     get state() { return state; }, WORLDS, NLEVELS, BOSS_LEVELS, setUpg: (n) => { for (const k in meta.upg) meta.upg[k] = n; }, daily, Ads, press: (id) => onButton(id), get buttons() { return buttons.map(b => b.id); }, get G() { return G; }, plants, enemies, meta, start: newLevel,
     place: (type, r, c) => { if (!plantAt(r, c)) return addPlant(type, r, c); }, spawn: (type, r, x) => addEnemy(type, r, x),
-    setState, collectAll: () => drops.forEach(collectDrop), step: (n) => { for (let i = 0; i < n && state === 'play' && G && !G.lost && !G.won; i++) update(0.05); }, buy: (type, r, c) => { const d = PLANTS[type]; if (G.dew >= d.cost && !plantAt(r, c)) { G.dew -= d.cost; addPlant(type, r, c); return true; } return false; }
+    setState, collectAll: () => drops.forEach(collectDrop), step: (n) => { for (let i = 0; i < n && state === 'play' && G && !G.lost && !G.won; i++) update(0.05); }, buy: (type, r, c) => { const d = PLANTS[type]; const ex = plantAt(r, c); if (G.dew >= d.cost && (!ex || (type === 'pumpkin' && SHELLABLE(ex)))) { G.dew -= d.cost; if (ex) putShell(ex); else addPlant(type, r, c); return true; } return false; },
+    startLevel, get squad() { return { sel: squadSel, pool: squadPool, tryK: squadTry, L: squadL }; }, slotsFor, recommend, PLANTS, LATE_UNLOCK, plantsForLevel
   };
 })();
