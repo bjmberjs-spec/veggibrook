@@ -1599,7 +1599,7 @@
     // grid
     const cols = portrait ? 6 : 7, rows = Math.ceil(all.length / cols);
     const gw = portrait ? W - 24 : W * 0.5, gx = portrait ? 12 : 20, gy = Math.max(64, H * 0.12, ty + 26);
-    const gh = portrait ? H * 0.4 : H - gy - 90;
+    const gh = portrait ? H * (H < 760 ? 0.31 : 0.4) : H - gy - 90;
     const cs = Math.min(70, gw / cols - 6, gh / rows / 1.15 - 6);
     const gx0 = gx + (gw - cols * (cs + 6) + 6) / 2;
     all.forEach((k, i) => {
@@ -1630,12 +1630,12 @@
     else {
       const lv = plv(k);
       txt('Level ' + (lv + 1) + ' / ' + PMAX, px + pw * 0.45, py + ph * 0.13 + fs * 3.4, fs * 0.8, '#4caf3a', 'left', null);
-      const sy = py + ph * 0.55;
+      const sy = Math.max(py + ph * 0.55, py + ph * 0.13 + fs * 4.4);
       for (let j = 0; j < PMAX; j++) { g.save(); g.translate(px + pw / 2 + (j - (PMAX - 1) / 2) * Math.min(30, pw / 10), sy); g.fillStyle = j <= lv ? '#ffe14a' : 'rgba(0,0,0,0.15)'; g.strokeStyle = '#8a5208'; g.lineWidth = 1.5; star(Math.min(12, pw / 28)); g.stroke(); g.restore(); }
       const pow = Math.round((pMul(k) - 1) * 100);
       const what = (k === 'dewcap' || k === 'sunbloom') ? 'faster drops' : (d.dmg || ['bomb', 'chili', 'potato', 'bramble', 'kiwi', 'onion'].includes(k)) ? 'power & health' : k === 'lettuce' ? 'healing & health' : 'health';
-      txt('+' + pow + '% ' + what, px + pw / 2, sy + 26, fs * 0.65, '#7a5a28', 'center', null, 800);
-      const bw = Math.min(pw * 0.44, 200), bh = Math.min(50, ph * 0.16), by = py + ph - bh - 14;
+      txt('+' + pow + '% ' + what, px + pw / 2, sy + 24, fs * 0.65, '#7a5a28', 'center', null, 800);
+      const bw = Math.min(pw * 0.44, 200), bh = Math.min(50, ph * 0.16), by = Math.max(sy + 40, py + ph - bh - 14);
       if (lv >= PMAX - 1) txt('MAX LEVEL!', px + pw / 2, by + bh / 2, fs * 0.9, '#4caf3a', 'center', null);
       else {
         const c = pCost(k);
