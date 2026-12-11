@@ -137,7 +137,7 @@
   }
   // cartoon face looking along (dx, dz): two eyes, cheeks, smile. returns {eyes:[..], mouth}
   function face(grp, y, z, r, sp, dx, opts) {
-    opts = opts || {}; const f = new T.Group(); f.position.set(dx * 0.12, y, z); f.rotation.y = Math.atan2(dx, 1) * 0.6; grp.add(f);
+    opts = opts || {}; r *= 1.45; sp *= 1.3; const f = new T.Group(); f.position.set(dx * 0.1, y + 0.03, z); f.rotation.set(-0.55, Math.atan2(dx, 1) * 0.5, 0); grp.add(f);
     const eyes = [];
     for (const s of [-1, 1]) {
       const e = new T.Group(); e.position.set(s * sp, 0, 0); f.add(e);
@@ -187,7 +187,7 @@
         for (let i = 0; i < 5; i++) leaf(body, 0x3f9f34, 0, 0.66, 0, 0.1, Math.PI / 2, i * 1.25);
         F(0.4, 0.27, 0.06, 0.085); break;
       case 'corn':
-        P(body, G.cap, 0xf6c21a, 0, 0.46, 0, 0.17, 0.62); P(body, G.sph, 0xf6c21a, 0, 0.77, 0, 0.17);
+        P(body, g2.cap, 0xf6c21a, 0, 0.46, 0, 0.17, 0.62); P(body, G.sph, 0xf6c21a, 0, 0.77, 0, 0.17);
         for (const s of [-1, 1]) P(body, G.sph, 0x6cc24a, s * 0.16, 0.36, 0, 0.08, 0.36, 0.12, 0, 0, s * 0.25);
         F(0.56, 0.16, 0.05, 0.07); break;
       case 'bramble': case 'kiwi': {
@@ -231,8 +231,8 @@
         P(body, G.sph, 0x3f9f34, -0.08, 0.66, 0, 0.1, 0.06, 0.1);
         F(0.42, 0.15, 0.05, 0.07, { angry: true }); break;
       case 'cactus':
-        P(body, G.cap, 0x4fa83a, 0, 0.36, 0, 0.17, 0.62); P(body, G.sph, 0x4fa83a, 0, 0.67, 0, 0.17);
-        for (const s of [-1, 1]) { P(body, G.cap, 0x4fa83a, s * 0.24, 0.42, 0, 0.07, 0.22); P(body, G.cap, 0x4fa83a, s * 0.16, 0.34, 0, 0.16, 0.06).rotation.z = Math.PI / 2; }
+        P(body, g2.cap, 0x4fa83a, 0, 0.36, 0, 0.17, 0.62); P(body, G.sph, 0x4fa83a, 0, 0.67, 0, 0.17);
+        for (const s of [-1, 1]) { P(body, g2.cap, 0x4fa83a, s * 0.24, 0.42, 0, 0.07, 0.22); P(body, g2.cap, 0x4fa83a, s * 0.16, 0.34, 0, 0.16, 0.06).rotation.z = Math.PI / 2; }
         P(body, G.sph, 0xff7ab8, 0.05, 0.84, 0, 0.07);
         F(0.46, 0.16, 0.05, 0.07); break;
       case 'onion':
@@ -276,17 +276,17 @@
       for (let i = -1; i <= 1; i++) for (const s of [-1, 1]) P(body, G.cyl, 0x1a2a4a, i * 0.14, 0.06, s * 0.2, 0.025, 0.14, 0.025, s * 0.6, 0, 0, false);
       const hat = new T.Group(); hat.position.y = 0.44; body.add(hat); a.parts.acorn = hat;
       P(hat, g2.hemi, 0x9a6230, 0, 0, 0, 0.3, 0.18, 0.28); P(hat, G.cyl, 0x6a3a12, 0, 0.2, 0, 0.03, 0.08);
-      a.face = face(body, 0.26, 0.26, 0.06, 0.08, fx);
+      a.face = face(body, 0.34, 0.24, 0.06, 0.075, fx);
     } else {
       a.parts.blob = P(body, g2.sph2, mat, 0, 0.3, 0, 0.36, 0.32, 0.34, 0, 0, 0, false);
       const sk = new T.Mesh(g2.sph2, new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 })); sk.scale.set(0.05, 0.09, 0.03); sk.position.set(-0.17, 0.44, 0.24); sk.rotation.z = 0.5; body.add(sk);
-      a.face = face(body, 0.3, 0.3, 0.07, 0.1, fx, { angry: king && !((e.boss || 0) > 0 && e.boss !== 2) });
+      a.face = face(body, 0.42, 0.27, 0.07, 0.085, fx, { angry: king && !((e.boss || 0) > 0 && e.boss !== 2) });
       if (e.type === 'hopper') for (const s of [-1, 1]) P(body, G.sph, 0xa8581a, s * 0.18, 0.03, 0.08, 0.1, 0.05, 0.12);
       if (e.type === 'splitter') for (const [x, y, z, r] of [[0.1, 0.36, 0.15, 0.06], [0.18, 0.22, 0.05, 0.04], [-0.06, 0.18, 0.2, 0.04]]) P(body, G.sph, new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 }), x, y, z, r);
       if (e.type === 'bouncy') { P(body, g2.ring, 0xffffff, 0, 0.3, 0, 0.34, 0.34, 0.34, Math.PI / 2, 0, 0, false); P(body, g2.ring, 0x5078ff, 0, 0.3, 0, 0.34, 0.34, 0.34, 0, 0, 0, false); }
       if (e.type === 'mama') for (const s of [-1, 1]) P(body, G.sph, 0xff7ab8, s * 0.11, 0.62, 0, 0.11, 0.07, 0.06, 0, 0, s * 0.4);
       if (e.type === 'ice') for (let i = 0; i < 5; i++) P(body, G.cone, 0xffffff, (i - 2) * 0.08, 0.66 + (i % 2) * 0.05, 0, 0.045, 0.14 + (i % 2) * 0.08);
-      if (e.type === 'gummy') for (const [c, x, y, z] of [[0xffe14a, -0.14, 0.46, 0.18], [0x7ad6ff, 0.1, 0.52, 0.1], [0xffffff, 0.2, 0.38, 0.2], [0x9de07a, -0.22, 0.3, 0.22], [0xffe14a, 0.04, 0.58, -0.05]]) P(body, G.cap, c, x, y, z, 0.02, 0.08, 0.02, 1.2, 0, x * 9, false);
+      if (e.type === 'gummy') for (const [c, x, y, z] of [[0xffe14a, -0.14, 0.46, 0.18], [0x7ad6ff, 0.1, 0.52, 0.1], [0xffffff, 0.2, 0.38, 0.2], [0x9de07a, -0.22, 0.3, 0.22], [0xffe14a, 0.04, 0.58, -0.05]]) P(body, g2.cap, c, x, y, z, 0.02, 0.08, 0.02, 1.2, 0, x * 9, false);
       if (e.type === 'shield') { const sh = new T.Group(); sh.position.set(fx * 0.36, 0.32, 0.12); body.add(sh); a.parts.shield = sh; P(sh, G.sph, 0x4faf3a, 0, 0, 0, 0.06, 0.34, 0.22, 0, 0, fx * 0.15); }
       if (e.type === 'balloon') {
         const b = new T.Group(); body.add(b); a.parts.balloon = b;
