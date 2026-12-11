@@ -160,10 +160,10 @@
     const F = (y, z, r, sp, o) => (a.face = face(body, y, z, r, sp, fx, o));
     switch (type) {
       case 'dewcap':
-        P(body, G.cyl, 0xfff3dd, 0, 0.22, 0, 0.17, 0.44);
+        P(body, G.cyl, 0xfff3dd, 0, 0.22, 0, 0.21, 0.44);
         a.parts.cap = P(body, g2.hemi, 0x3fb4e6, 0, 0.4, 0, 0.42, 0.34);
         for (const [x, z, r] of [[-0.2, 0.2, 0.07], [0.12, 0.28, 0.06], [0.24, 0.02, 0.06], [-0.05, -0.2, 0.07], [0, 0.05, 0.05]]) P(body, G.sph, WHITE, x, 0.4 + Math.sqrt(Math.max(0, 0.12 - (x * x + z * z) * 0.6)) * 0.8, z, r, r * 0.5, r, 0, 0, 0, false);
-        F(0.22, 0.16, 0.055, 0.075); break;
+        F(0.19, 0.22, 0.05, 0.07); break;
       case 'carrot':
         P(body, G.cone, 0xf2781a, 0, 0.42, 0, 0.24, 0.62, 0.24, Math.PI);
         for (const k of [-0.5, 0, 0.5]) leaf(body, 0x4fbf3a, k * 0.12, 0.86, 0, 0.2, k);
