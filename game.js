@@ -1193,9 +1193,18 @@
   // ---------- Render ----------
   function withCell(x, y, sc, fn) { g.save(); g.translate(x, y); g.scale(sc / 100, sc / 100); fn(); g.restore(); }
 
+  let G3 = null;
   function renderGame() {
+    if (G3 === null) { G3 = false; try { const c3 = document.getElementById('g3'); G3 = !!(c3 && window.Garden3D && !/[?&]flat/.test(location.search) && window.Garden3D.init(c3)); if (!G3 && c3) c3.style.display = 'none'; } catch (e) { G3 = false; } }
+    if (G3) {
+      g.clearRect(0, 0, W, H);
+      try { window.Garden3D.frame({ lay, WP: WORLDS[bgWorld] || WORLDS[0], rows: ROWS, cols: COLS, cellRect, world: bgWorld, w: W, h: H, dpr: DPR }); }
+      catch (e) { console.error(e); G3 = false; document.getElementById('g3').style.display = 'none'; }
+      const WP = WORLDS[bgWorld] || WORLDS[0]; if (WP.tint) { g.fillStyle = WP.tint; g.fillRect(0, 0, W, H); }
+    } else {
     if (!bgCache) buildBg();
     g.drawImage(bgCache, 0, 0, W, H);
+    }
     g.save();
     if (shake > 0) g.translate(rnd(-1, 1) * shake * 14, rnd(-1, 1) * shake * 14);
     const cl = lay.cell;
