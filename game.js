@@ -1193,13 +1193,18 @@
   // ---------- Render ----------
   function withCell(x, y, sc, fn) { g.save(); g.translate(x, y); g.scale(sc / 100, sc / 100); fn(); g.restore(); }
 
-  let G3 = null;
+  let G3 = null, A3 = false;
+  function ensureG3() { if (G3 === null) { G3 = false; try { const c3 = document.getElementById('g3'); G3 = !!(c3 && window.Garden3D && !/[?&]flat/.test(location.search) && window.Garden3D.init(c3)); if (!G3 && c3) c3.style.display = 'none'; } catch (e) { G3 = false; } } return G3; }
+  function frame3d(pl, en, world, tt) {
+    A3 = false;
+    try { A3 = !!window.Garden3D.frame({ lay, WP: WORLDS[world] || WORLDS[0], rows: ROWS, cols: COLS, cellRect, world, w: W, h: H, dpr: DPR, plants: pl, enemies: en, scr, t: tt == null ? t : tt, cl: lay.cell, portrait: lay.portrait }); }
+    catch (e) { console.error(e); G3 = false; A3 = false; document.getElementById('g3').style.display = 'none'; }
+  }
   function renderGame() {
-    if (G3 === null) { G3 = false; try { const c3 = document.getElementById('g3'); G3 = !!(c3 && window.Garden3D && !/[?&]flat/.test(location.search) && window.Garden3D.init(c3)); if (!G3 && c3) c3.style.display = 'none'; } catch (e) { G3 = false; } }
+    ensureG3();
     if (G3) {
       g.clearRect(0, 0, W, H);
-      try { window.Garden3D.frame({ lay, WP: WORLDS[bgWorld] || WORLDS[0], rows: ROWS, cols: COLS, cellRect, world: bgWorld, w: W, h: H, dpr: DPR }); }
-      catch (e) { console.error(e); G3 = false; document.getElementById('g3').style.display = 'none'; }
+      frame3d(plants, enemies, bgWorld);
       const WP = WORLDS[bgWorld] || WORLDS[0]; if (WP.tint) { g.fillStyle = WP.tint; g.fillRect(0, 0, W, H); }
     } else {
     if (!bgCache) buildBg();
@@ -1221,8 +1226,8 @@
     }
     // collect draw list
     const list = [];
-    for (const p of plants) { const [x, y] = scr(p.row, p.x); list.push({ y: y - (p.type === 'bramble' ? cl : 0), f: () => withCell(x, y, cl * (1 + p.pop * 0.6 * Math.sin(p.pop * 20)), () => drawPlant(p.type, p)) }); }
-    for (const e of enemies) { const [x, y] = scr(e.vr == null ? e.row : e.vr, e.x); const k = e.spawnT > 0 ? 0.6 : 1; list.push({ y: y + 1, f: () => { withCell(x, y, cl * k, () => drawEnemy(e)); if (e.type === 'king' || (e.hp < e.maxHp && e.maxHp > 300)) hpBar(x, y - cl * (e.type === 'king' ? 1.25 : 0.6), cl * (e.type === 'king' ? 1.2 : 0.6), e.hp / e.maxHp); } }); }
+    if (!A3) for (const p of plants) { const [x, y] = scr(p.row, p.x); list.push({ y: y - (p.type === 'bramble' ? cl : 0), f: () => withCell(x, y, cl * (1 + p.pop * 0.6 * Math.sin(p.pop * 20)), () => drawPlant(p.type, p)) }); }
+    for (const e of enemies) { const [x, y] = scr(e.vr == null ? e.row : e.vr, e.x); const k = e.spawnT > 0 ? 0.6 : 1; list.push({ y: y + 1, f: () => { if (!A3) withCell(x, y, cl * k, () => drawEnemy(e)); if (e.type === 'king' || (e.hp < e.maxHp && e.maxHp > 300)) hpBar(x, y - cl * (e.type === 'king' ? 1.25 : 0.6), cl * (e.type === 'king' ? 1.2 : 0.6), e.hp / e.maxHp); } }); }
     list.sort((a, b) => a.y - b.y);
     for (const it of list) it.f();
     // shots
@@ -1439,7 +1444,15 @@
 
   // ---------- Menus ----------
   function overlay(a = 0.5) { g.fillStyle = `rgba(20,50,20,${a})`; g.fillRect(0, 0, W, H); }
+  let demo3 = null;
   function renderMenuBg() {
+    if (ensureG3()) {
+      if (!demo3) { demo3 = { p: [], e: [] }; const types = ['carrot', 'cabbage', 'dewcap', 'frost', 'tomato']; const et = ['gloop', 'zippy', 'beetle', 'hopper', 'splitter'];
+        for (let r = 0; r < 5; r++) { demo3.p.push({ type: types[r], row: r, x: 0.5 + (r % 2), seed: r * 0.17, kick: 0, hurtT: 0, timer: 9, hp: 1, maxHp: 1, fuse: -1, pop: 0 }); demo3.e.push({ type: et[r], row: r, x: 7, seed: r, eating: null, slowT: 0, flash: 0, jump: 0, armor: 100, spawnT: 0 }); } }
+      demo3.e.forEach((e, r) => { e.x = 6 + ((menuT * 0.3 + r * 1.7) % 4); });
+      g.clearRect(0, 0, W, H); frame3d(demo3.p, demo3.e, 0, menuT);
+      if (A3) return;
+    }
     if (!bgCache) buildBg();
     g.drawImage(bgCache, 0, 0, W, H);
     // demo parade: veggies vs slimes
@@ -1470,6 +1483,7 @@
     by += bh * 0.8 + bh * 0.3;
     if (!daily.claimed) button('daily', bx, by, bw, bh * 0.75, '🎁  Daily gift +' + dailyAmount(), { color: ['#ffd0f0', '#e060b0'], stroke: '#6a1050', ts: 'rgba(90,10,60,0.9)', fs: bh * 0.28 });
     else if (!daily.doubled) adButton('ad_daily', 'daily_x2', bx, by, bw, bh * 0.75, '▶  Daily gift x2  +' + dailyAmount());
+    if (G3 && window.Garden3D) { const gl = { auto: 'AUTO', low: 'LOW', med: 'MID', high: 'HIGH' }[window.Garden3D.gfx] || 'AUTO'; button('gfx', W - 16 - 44 - 10 - 118, 18, 118, 40, 'Graphics: ' + gl, { color: ['#c8e8ff', '#5a8ad0'], stroke: '#1a3a6a', ts: 'rgba(10,30,70,0.9)', fs: 15 }); }
     const r = 22; iconBtn('mute', W - 16 - r, 16 + r, r, drawMuteIcon);
     coinsLabel(16, 16);
   }
@@ -1718,6 +1732,7 @@
     button('resume', bx, H * 0.42, bw, 60, 'RESUME');
     button('restart', bx, H * 0.42 + 74, bw, 54, 'RESTART', { color: ['#9fd8ff', '#3a8ad6'], stroke: '#123a6a', ts: 'rgba(10,30,70,0.9)' });
     button('menu', bx, H * 0.42 + 140, bw, 54, 'MENU', { color: ['#9de07a', '#4caf3a'], stroke: '#1f5f18', ts: 'rgba(20,70,10,0.9)' });
+    if (G3 && window.Garden3D) { const gl = { auto: 'AUTO', low: 'LOW', med: 'MID', high: 'HIGH' }[window.Garden3D.gfx] || 'AUTO'; button('gfx', W - 16 - 44 - 10 - 118, 18, 118, 40, 'Graphics: ' + gl, { color: ['#c8e8ff', '#5a8ad0'], stroke: '#1a3a6a', ts: 'rgba(10,30,70,0.9)', fs: 15 }); }
     iconBtn('mute', W - 16 - 22, 16 + 22, 22, drawMuteIcon);
   }
 
@@ -1762,6 +1777,7 @@
   function onButton(id) {
     Sound.click();
     if (id === 'mute') { Sound.toggle(); return; }
+    if (id === 'gfx') { const L = ['auto', 'low', 'med', 'high']; const v = L[(L.indexOf(window.Garden3D.gfx) + 1) % 4]; window.Garden3D.setQ(v); return; }
     if (id === 'play') { startLevel(Math.min(meta.unlocked, NLEVELS)); return; }
     if (id === 'levels') { levelPage = Math.max(0, worldOf(Math.min(meta.unlocked, NLEVELS))); setState('levels'); return; }
     if (id === 'wprev') { levelPage = Math.max(0, levelPage - 1); return; }

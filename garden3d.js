@@ -25,7 +25,7 @@
     grp = new T.Group(); scene.add(grp);
     return true;
   }
-  function setQ(v) { gfx = v; store.set('gfx', v); Q = v === 'auto' ? guessQ() : Math.max(0, ['low', 'med', 'high'].indexOf(v)); built = ''; }
+  function setQ(v) { gfx = v; store.set('gfx', v); Q = v === 'auto' ? guessQ() : Math.max(0, ['low', 'med', 'high'].indexOf(v)); built = ''; fpsM.done = false; fpsM.n = 0; fpsM.sum = 0; if (R) R.setPixelRatio(1); }
   let built = '';
   // rebuild the whole garden for a layout + world
   function build(o) {
@@ -104,11 +104,288 @@
     sun.position.set(cx - span * 0.5, span * 1.2, cz - span * 0.6); sun.target.position.set(cx, 0, cz);
     const sc2 = sun.shadow.camera; sc2.left = -span * 1.4; sc2.right = span * 1.4; sc2.top = span * 1.4; sc2.bottom = -span * 1.4; sc2.near = 1; sc2.far = span * 5; sc2.updateProjectionMatrix(); sun.shadow.bias = -0.0005;
   }
+  // ================= 3D actors: veggies and slimes (own models, built from primitives) =================
+  // Unit space: 1 = one lawn cell. Origin = ground point under the actor. +x = toward the slimes (landscape).
+  const AG = { root: null, map: new Map(), t: 0 };
+  let grad = null;
+  function gradTex() {
+    if (grad) return grad;
+    const d = new Uint8Array([110, 110, 110, 255, 190, 190, 190, 255, 255, 255, 255, 255]);
+    grad = new T.DataTexture(d, 3, 1, T.RGBAFormat); grad.minFilter = grad.magFilter = T.NearestFilter; grad.needsUpdate = true; return grad;
+  }
+  const tm = {}; // toon materials (shared)
+  function toon(c) { return tm[c] || (tm[c] = new T.MeshToonMaterial({ color: c, gradientMap: gradTex() })); }
+  const INK = new T.MeshBasicMaterial({ color: 0x2a1d10, side: T.BackSide });
+  const BLACK = new T.MeshBasicMaterial({ color: 0x1b1410 }), WHITE = new T.MeshBasicMaterial({ color: 0xffffff });
+  const CHEEK = new T.MeshBasicMaterial({ color: 0xff8a96, transparent: true, opacity: 0.55 });
+  const MOUTH = new T.MeshBasicMaterial({ color: 0x2a1d10 });
+  const ICE = new T.MeshPhongMaterial({ color: 0xc8f0ff, transparent: true, opacity: 0.45, shininess: 90, depthWrite: false });
+  const g2 = { hemi: new T.SphereGeometry(1, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2), tor: new T.TorusGeometry(1, 0.18, 6, 14, Math.PI), ring: new T.TorusGeometry(1, 0.12, 6, 18), cap: new T.CylinderGeometry(1, 1, 1, 12), sph2: new T.SphereGeometry(1, 16, 12) };
+  let starGeo = null;
+  function starG() {
+    if (starGeo) return starGeo; const s = new T.Shape();
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.45 : 1; const x = Math.cos(a) * r, y = -Math.sin(a) * r; i ? s.lineTo(x, y) : s.moveTo(x, y); }
+    starGeo = new T.ExtrudeGeometry(s, { depth: 0.45, bevelEnabled: true, bevelThickness: 0.12, bevelSize: 0.1, bevelSegments: 2 }); starGeo.center(); return starGeo;
+  }
+  // add a part to group: geometry, color (number) or material, position, scale, rotation; outline = inverted hull
+  function P(grp, geo, col, x, y, z, sx, sy, sz, rx, ry, rz, outline) {
+    const mat = typeof col === 'number' ? toon(col) : col;
+    const o = new T.Mesh(geo, mat); o.position.set(x, y, z); o.scale.set(sx, sy, sz == null ? sx : sz);
+    o.rotation.set(rx || 0, ry || 0, rz || 0); o.castShadow = Q > 0; grp.add(o);
+    if (outline !== false && Q >= 1 && typeof col === 'number') { const h = new T.Mesh(geo, INK); h.scale.setScalar(1.08); o.add(h); }
+    return o;
+  }
+  // cartoon face looking along (dx, dz): two eyes, cheeks, smile. returns {eyes:[..], mouth}
+  function face(grp, y, z, r, sp, dx, opts) {
+    opts = opts || {}; const f = new T.Group(); f.position.set(dx * 0.12, y, z); f.rotation.y = Math.atan2(dx, 1) * 0.6; grp.add(f);
+    const eyes = [];
+    for (const s of [-1, 1]) {
+      const e = new T.Group(); e.position.set(s * sp, 0, 0); f.add(e);
+      const w = new T.Mesh(G.sph, WHITE); w.scale.set(r * 0.85, r, r * 0.5); e.add(w);
+      const pu = new T.Mesh(G.sph, BLACK); pu.scale.set(r * 0.5, r * 0.55, r * 0.3); pu.position.set(dx * r * 0.3, -r * 0.1, r * 0.32); e.add(pu);
+      const hl = new T.Mesh(G.sph, WHITE); hl.scale.setScalar(r * 0.17); hl.position.set(dx * r * 0.3 - r * 0.18, r * 0.1, r * 0.55); e.add(hl);
+      if (opts.angry) { const b = new T.Mesh(G.box, BLACK); b.scale.set(r * 1.3, r * 0.22, r * 0.2); b.position.set(-s * r * 0.1, r * 1.15, r * 0.3); b.rotation.z = -s * 0.45; e.add(b); }
+      eyes.push(e);
+      if (!opts.noCheek) { const c = new T.Mesh(G.sph, CHEEK); c.scale.set(r * 0.55, r * 0.33, r * 0.15); c.position.set(s * (sp + r * 0.55), -r * 1.25, r * 0.05); f.add(c); }
+    }
+    const m = new T.Mesh(g2.tor, MOUTH); m.scale.setScalar(r * 0.65); m.rotation.z = Math.PI; m.position.set(0, -r * 1.15, r * 0.25); f.add(m);
+    return { f, eyes, mouth: m };
+  }
+  const C = (h) => parseInt(h.slice(1), 16);
+  function leaf(grp, col, x, y, z, s, rz, ry) { return P(grp, G.sph, col, x, y, z, s * 0.28, s, s * 0.2, 0, ry || 0, rz || 0); }
+
+  // ---------- veggie models ----------
+  function makePlant(type, fx) {
+    const g = new T.Group(), body = new T.Group(); g.add(body); const a = { g, body, parts: {} };
+    const F = (y, z, r, sp, o) => (a.face = face(body, y, z, r, sp, fx, o));
+    switch (type) {
+      case 'dewcap':
+        P(body, G.cyl, 0xfff3dd, 0, 0.22, 0, 0.17, 0.44);
+        a.parts.cap = P(body, g2.hemi, 0x3fb4e6, 0, 0.4, 0, 0.42, 0.34);
+        for (const [x, z, r] of [[-0.2, 0.2, 0.07], [0.12, 0.28, 0.06], [0.24, 0.02, 0.06], [-0.05, -0.2, 0.07], [0, 0.05, 0.05]]) P(body, G.sph, WHITE, x, 0.4 + Math.sqrt(Math.max(0, 0.12 - (x * x + z * z) * 0.6)) * 0.8, z, r, r * 0.5, r, 0, 0, 0, false);
+        F(0.22, 0.16, 0.055, 0.075); break;
+      case 'carrot':
+        P(body, G.cone, 0xf2781a, 0, 0.42, 0, 0.24, 0.62, 0.24, Math.PI);
+        for (const k of [-0.5, 0, 0.5]) leaf(body, 0x4fbf3a, k * 0.12, 0.86, 0, 0.2, k);
+        F(0.55, 0.16, 0.06, 0.08); break;
+      case 'cabbage':
+        P(body, G.sph, 0x9ee06a, 0, 0.34, 0, 0.38, 0.34);
+        for (let i = 0; i < 6; i++) { const an = i / 6 * Math.PI * 2; P(body, G.sph, 0x6cc24a, Math.cos(an) * 0.18, 0.26, Math.sin(an) * 0.18, 0.28, 0.3, 0.12, 0, -an, 0.3); }
+        F(0.36, 0.34, 0.065, 0.09); break;
+      case 'bomb':
+        a.parts.ball = P(body, G.sph, 0x5a3a9a, 0, 0.32, 0, 0.3);
+        leaf(body, 0x4fbf3a, 0.05, 0.66, 0, 0.16, -0.6);
+        a.parts.spark = P(body, G.sph, new T.MeshBasicMaterial({ color: 0xffe14a }), 0, 0.66, 0, 0.06);
+        F(0.32, 0.27, 0.06, 0.08, { angry: true }); break;
+      case 'frost':
+        for (const [x, rz] of [[-0.14, 0.5], [0, 0], [0.14, -0.5]]) P(body, G.sph, 0x6fe0c8, x, 0.42, 0, 0.11, 0.36, 0.07, 0, 0, rz);
+        P(body, G.sph, 0xbff6ea, 0, 0.26, 0, 0.24, 0.22);
+        F(0.28, 0.2, 0.055, 0.075); break;
+      case 'tomato':
+        P(body, G.cyl, 0x3f9f34, 0, 0.12, 0, 0.05, 0.24);
+        P(body, G.sph, 0xe8402a, 0, 0.4, 0, 0.3, 0.26);
+        for (let i = 0; i < 5; i++) leaf(body, 0x3f9f34, 0, 0.66, 0, 0.1, Math.PI / 2, i * 1.25);
+        F(0.4, 0.27, 0.06, 0.085); break;
+      case 'corn':
+        P(body, G.cap, 0xf6c21a, 0, 0.46, 0, 0.17, 0.62); P(body, G.sph, 0xf6c21a, 0, 0.77, 0, 0.17);
+        for (const s of [-1, 1]) P(body, G.sph, 0x6cc24a, s * 0.16, 0.36, 0, 0.08, 0.36, 0.12, 0, 0, s * 0.25);
+        F(0.56, 0.16, 0.05, 0.07); break;
+      case 'bramble': case 'kiwi': {
+        const k = type === 'kiwi';
+        P(body, G.cyl, k ? 0x8a6a3a : 0x3f8a3a, 0, 0.03, 0, 0.42, 0.06);
+        if (k) P(body, G.cyl, 0x9de04a, 0, 0.065, 0, 0.26, 0.02, 0.26, 0, 0, 0, false);
+        for (let i = 0; i < (k ? 12 : 8); i++) { const an = i / (k ? 12 : 8) * Math.PI * 2, rr = 0.22 + (i % 2) * 0.12; P(body, G.cone, k ? 0xe0f0a0 : 0x2f6a2a, Math.cos(an) * rr, 0.12, Math.sin(an) * rr, 0.045, 0.16, 0.045, 0, 0, 0, false); }
+        break; }
+      case 'peatwin':
+        P(body, G.cyl, 0x3f9f34, 0, 0.2, 0, 0.05, 0.4);
+        P(body, G.sph, 0x5fc23a, 0, 0.46, 0, 0.36, 0.16, 0.2, 0, 0, 0);
+        for (const s of [-1, 1]) { P(body, G.sph, 0x8fe04a, s * 0.16, 0.5, 0.06, 0.13); }
+        F(0.48, 0.22, 0.04, 0.16, { noCheek: true }); break;
+      case 'potato':
+        a.parts.pot = P(body, G.sph, 0xc8955a, 0, 0.12, 0, 0.3, 0.2, 0.26);
+        a.parts.light = P(body, G.sph, new T.MeshBasicMaterial({ color: 0xff3a3a }), 0, 0.31, 0, 0.05);
+        F(0.16, 0.24, 0.05, 0.08); break;
+      case 'garlic':
+        P(body, G.sph, 0xfaf4ff, 0, 0.3, 0, 0.3, 0.28);
+        P(body, G.cone, 0xf0e8ff, 0, 0.66, 0, 0.12, 0.22);
+        for (const r of [-0.6, 0, 0.6]) P(body, G.sph, 0xd8b8f0, Math.sin(r) * 0.2, 0.32, Math.cos(r) * 0.2, 0.05, 0.25, 0.05, 0, 0, 0, false);
+        F(0.3, 0.28, 0.06, 0.08); break;
+      case 'lettuce':
+        for (let i = 0; i < 7; i++) { const an = i / 7 * Math.PI * 2; P(body, G.sph, i % 2 ? 0xa8f07a : 0x7fd05a, Math.cos(an) * 0.16, 0.3, Math.sin(an) * 0.16, 0.22, 0.26, 0.14, 0, -an, 0.4); }
+        P(body, G.sph, 0xc8ff9a, 0, 0.36, 0, 0.24);
+        P(body, G.box, 0xffffff, 0, 0.64, 0, 0.16, 0.16, 0.05); P(body, G.box, 0xe8402a, 0, 0.64, 0.03, 0.12, 0.035, 0.02, 0, 0, 0, false); P(body, G.box, 0xe8402a, 0, 0.64, 0.03, 0.035, 0.12, 0.02, 0, 0, 0, false);
+        F(0.36, 0.24, 0.055, 0.08); break;
+      case 'sunbloom': {
+        P(body, G.cyl, 0x3f9f34, 0, 0.22, 0, 0.04, 0.44);
+        const head = new T.Group(); head.position.set(0, 0.55, 0); head.rotation.x = -0.5; body.add(head); a.parts.head = head;
+        for (let i = 0; i < 10; i++) { const an = i / 10 * Math.PI * 2; P(head, G.sph, 0xffd23a, Math.cos(an) * 0.24, Math.sin(an) * 0.24, 0, 0.1, 0.06, 0.03, 0, 0, an); }
+        P(head, G.cyl, 0xf0901a, 0, 0, 0.01, 0.17, 0.06, 0.17, Math.PI / 2);
+        a.face = face(head, 0.02, 0.06, 0.045, 0.06, fx); break; }
+      case 'bean':
+        P(body, G.cyl, 0x4f9f2a, 0, 0.55, 0, 0.09, 1.1);
+        for (let i = 0; i < 5; i++) leaf(body, 0x6cc24a, (i % 2 ? 1 : -1) * 0.12, 0.3 + i * 0.18, 0, 0.16, (i % 2 ? -1 : 1) * 1.1);
+        P(body, G.sph, 0x8fe04a, 0, 1.12, 0, 0.13);
+        F(0.62, 0.09, 0.045, 0.06); break;
+      case 'chili':
+        a.parts.ball = P(body, G.cone, 0xe8201a, 0, 0.38, 0, 0.17, 0.6, 0.17, Math.PI, 0, 0.35);
+        P(body, G.sph, 0x3f9f34, -0.08, 0.66, 0, 0.1, 0.06, 0.1);
+        F(0.42, 0.15, 0.05, 0.07, { angry: true }); break;
+      case 'cactus':
+        P(body, G.cap, 0x4fa83a, 0, 0.36, 0, 0.17, 0.62); P(body, G.sph, 0x4fa83a, 0, 0.67, 0, 0.17);
+        for (const s of [-1, 1]) { P(body, G.cap, 0x4fa83a, s * 0.24, 0.42, 0, 0.07, 0.22); P(body, G.cap, 0x4fa83a, s * 0.16, 0.34, 0, 0.16, 0.06).rotation.z = Math.PI / 2; }
+        P(body, G.sph, 0xff7ab8, 0.05, 0.84, 0, 0.07);
+        F(0.46, 0.16, 0.05, 0.07); break;
+      case 'onion':
+        P(body, G.sph, 0xc87ad0, 0, 0.3, 0, 0.3, 0.28);
+        P(body, G.cone, 0xb86ac0, 0, 0.64, 0, 0.12, 0.2);
+        for (const s of [-1, 0, 1]) leaf(body, 0x6cc24a, s * 0.06, 0.86, 0, 0.18, s * 0.3);
+        F(0.3, 0.28, 0.06, 0.08); break;
+      case 'starfruit':
+        P(body, G.cyl, 0x3f9f34, 0, 0.18, 0, 0.04, 0.36);
+        a.parts.star = P(body, starG(), 0xffd23a, 0, 0.56, 0, 0.3, 0.3, 0.3);
+        F(0.56, 0.12, 0.05, 0.07); break;
+      case 'melon':
+        P(body, G.sph, 0x4fae3a, 0, 0.34, 0, 0.36, 0.32);
+        for (let i = 0; i < 4; i++) P(body, G.sph, 0x2f7a22, 0, 0.34, 0, 0.05, 0.325, 0.37, 0, i * Math.PI / 4, 0, false);
+        leaf(body, 0x6cc24a, 0.1, 0.68, 0, 0.14, -0.8);
+        F(0.36, 0.34, 0.065, 0.09); break;
+      case 'pumpkin':
+        pumpkin(body, 1); F(0.3, 0.38, 0.06, 0.1, { angry: false }); break;
+      default:
+        P(body, G.sph, 0x7fd05a, 0, 0.3, 0, 0.3);
+    }
+    return a;
+  }
+  function pumpkin(grp, s) {
+    for (let i = 0; i < 6; i++) { const an = i / 6 * Math.PI * 2; P(grp, G.sph, 0xf28a1a, Math.cos(an) * 0.14 * s, 0.3 * s, Math.sin(an) * 0.14 * s, 0.22 * s, 0.28 * s, 0.22 * s); }
+    P(grp, G.cyl, 0x4f8a2a, 0, 0.62 * s, 0, 0.04 * s, 0.12 * s);
+  }
+
+  // ---------- slime models ----------
+  const ENC = { gloop: [0x7ddc5a, 0x2f7a2a], beetle: [0x5aa8ff, 0x1f4f9a], zippy: [0xff8ad0, 0xa8337a], hopper: [0xffb347, 0xa8581a], splitter: [0xb98cff, 0x5b2f9a], shield: [0xe8e070, 0x7a7012], balloon: [0xffa0a0, 0xa03a4a], bouncy: [0xffb070, 0xa8501a], mama: [0xa8f0b0, 0x2a7a4a], ice: [0xbfefff, 0x3a7ab0], ghost: [0xf4f4ff, 0x7a7ab0], gummy: [0xff8ac8, 0xa02a6a] };
+  const BOSSC = [0xc6e84a, 0xff8a7a, 0xffb04a, 0xe8f6ff, 0xc8a8ff, 0xffa8e0];
+  function makeSlime(e, fx) {
+    const g = new T.Group(), body = new T.Group(); g.add(body); const a = { g, body, parts: {} };
+    const king = e.type === 'king', col = king ? BOSSC[e.boss || 0] : (ENC[e.type] || ENC.gloop)[0];
+    a.col = new T.Color(col);
+    const ghost = e.type === 'ghost';
+    const mat = new T.MeshPhongMaterial({ color: col, shininess: 70, specular: 0x666666, transparent: true, opacity: ghost ? 0.75 : 0.93 });
+    a.mat = mat;
+    if (e.type === 'beetle') {
+      a.parts.blob = P(body, G.sph, mat, 0, 0.26, 0, 0.34, 0.27, 0.3, 0, 0, 0, false);
+      for (let i = -1; i <= 1; i++) for (const s of [-1, 1]) P(body, G.cyl, 0x1a2a4a, i * 0.14, 0.06, s * 0.2, 0.025, 0.14, 0.025, s * 0.6, 0, 0, false);
+      const hat = new T.Group(); hat.position.y = 0.44; body.add(hat); a.parts.acorn = hat;
+      P(hat, g2.hemi, 0x9a6230, 0, 0, 0, 0.3, 0.18, 0.28); P(hat, G.cyl, 0x6a3a12, 0, 0.2, 0, 0.03, 0.08);
+      a.face = face(body, 0.26, 0.26, 0.06, 0.08, fx);
+    } else {
+      a.parts.blob = P(body, g2.sph2, mat, 0, 0.3, 0, 0.36, 0.32, 0.34, 0, 0, 0, false);
+      const sk = new T.Mesh(g2.sph2, new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 })); sk.scale.set(0.05, 0.09, 0.03); sk.position.set(-0.17, 0.44, 0.24); sk.rotation.z = 0.5; body.add(sk);
+      a.face = face(body, 0.3, 0.3, 0.07, 0.1, fx, { angry: king && !((e.boss || 0) > 0 && e.boss !== 2) });
+      if (e.type === 'hopper') for (const s of [-1, 1]) P(body, G.sph, 0xa8581a, s * 0.18, 0.03, 0.08, 0.1, 0.05, 0.12);
+      if (e.type === 'splitter') for (const [x, y, z, r] of [[0.1, 0.36, 0.15, 0.06], [0.18, 0.22, 0.05, 0.04], [-0.06, 0.18, 0.2, 0.04]]) P(body, G.sph, new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.4 }), x, y, z, r);
+      if (e.type === 'bouncy') { P(body, g2.ring, 0xffffff, 0, 0.3, 0, 0.34, 0.34, 0.34, Math.PI / 2, 0, 0, false); P(body, g2.ring, 0x5078ff, 0, 0.3, 0, 0.34, 0.34, 0.34, 0, 0, 0, false); }
+      if (e.type === 'mama') for (const s of [-1, 1]) P(body, G.sph, 0xff7ab8, s * 0.11, 0.62, 0, 0.11, 0.07, 0.06, 0, 0, s * 0.4);
+      if (e.type === 'ice') for (let i = 0; i < 5; i++) P(body, G.cone, 0xffffff, (i - 2) * 0.08, 0.66 + (i % 2) * 0.05, 0, 0.045, 0.14 + (i % 2) * 0.08);
+      if (e.type === 'gummy') for (const [c, x, y, z] of [[0xffe14a, -0.14, 0.46, 0.18], [0x7ad6ff, 0.1, 0.52, 0.1], [0xffffff, 0.2, 0.38, 0.2], [0x9de07a, -0.22, 0.3, 0.22], [0xffe14a, 0.04, 0.58, -0.05]]) P(body, G.cap, c, x, y, z, 0.02, 0.08, 0.02, 1.2, 0, x * 9, false);
+      if (e.type === 'shield') { const sh = new T.Group(); sh.position.set(fx * 0.36, 0.32, 0.12); body.add(sh); a.parts.shield = sh; P(sh, G.sph, 0x4faf3a, 0, 0, 0, 0.06, 0.34, 0.22, 0, 0, fx * 0.15); }
+      if (e.type === 'balloon') {
+        const b = new T.Group(); body.add(b); a.parts.balloon = b;
+        P(b, G.cyl, 0x7a5a5a, 0, 0.78, 0, 0.008, 0.36, 0.008, 0, 0, 0, false);
+        P(b, G.sph, 0xff4a6a, 0, 1.1, 0, 0.22, 0.26, 0.22);
+      }
+      if (king) {
+        const h = new T.Group(); h.position.y = 0.6; body.add(h); const b = e.boss || 0;
+        if (b === 0 || b === 5) { const c = b === 0 ? 0xf2b01a : 0xff8ad0; P(h, G.cyl, c, 0, 0.05, 0, 0.2, 0.1); for (let i = 0; i < 5; i++) { const an = i / 5 * Math.PI * 2; P(h, G.cone, c, Math.cos(an) * 0.17, 0.17, Math.sin(an) * 0.17, 0.05, 0.16); } P(h, G.sph, b === 0 ? 0xff4a8a : 0x7ad6ff, 0, 0.08, 0.2, 0.04); }
+        else if (b === 1) { P(h, g2.hemi, 0xd0302a, 0, -0.05, 0, 0.4, 0.28); for (const [x, z] of [[-0.18, 0.18], [0.12, 0.24], [0.22, -0.05], [-0.1, -0.2]]) P(h, G.sph, WHITE, x, 0.12, z, 0.06, 0.03, 0.06); }
+        else if (b === 2) { pumpkin(h, 0.55); h.position.y = 0.48; }
+        else if (b === 3) { P(h, G.cone, 0x5aa8ff, 0, 0.16, 0, 0.22, 0.36); P(h, G.cyl, 0xffffff, 0, -0.02, 0, 0.24, 0.06); P(h, G.sph, 0xffffff, 0, 0.36, 0, 0.06); }
+        else if (b === 4) { P(h, G.sph, 0xfff4a0, 0, 0.12, 0, 0.12); P(h, G.sph, new T.MeshBasicMaterial({ color: 0xffffcc }), 0.26, 0.05, 0, 0.04); P(h, G.sph, new T.MeshBasicMaterial({ color: 0xffffcc }), -0.26, 0.0, 0, 0.04); }
+      }
+    }
+    // ice "slow" sparkle
+    a.parts.frost = P(body, G.sph, ICE, 0, 0.3, 0, 0.42, 0.38, 0.4, 0, 0, 0, false); a.parts.frost.castShadow = false; a.parts.frost.visible = false;
+    return a;
+  }
+  const blinkOf = (t, seed) => ((t * 0.37 + seed * 7.3) % 4.2) < 0.12;
+  function dispose(a) { if (a.mat) a.mat.dispose(); }
+  // per frame: sync 3D actors with game lists
+  function actors(o) {
+    if (!R) return false;
+    if (!AG.root) { AG.root = new T.Group(); scene.add(AG.root); }
+    const { plants, enemies, scr, t, cl, portrait } = o; const seen = new Set();
+    const fxP = portrait ? 0 : 1, fxE = portrait ? 0 : -1;
+    const S = cl * 1.18;
+    for (const p of plants) {
+      seen.add(p); let a = AG.map.get(p);
+      if (!a) { a = makePlant(p.type, fxP); a.kind = 'p'; AG.map.set(p, a); AG.root.add(a.g); a.g.scale.setScalar(S); }
+      const [x, y] = scr(p.row, p.x); a.g.position.set(gx(x), -cl * 0.02, gz(y) + cl * 0.3);
+      const br = Math.sin(t * 2.6 + p.seed * 9) * 0.035, sq = p.kick > 0 ? p.kick : 0, pop = p.pop > 0 ? p.pop * 0.6 * Math.sin(p.pop * 20) : 0;
+      a.body.scale.set(1 + sq * 0.12 - br * 0.5 + pop, 1 - sq * 0.12 + br + pop, 1 + sq * 0.12 - br * 0.5 + pop);
+      a.body.position.x = p.hurtT > 0 ? Math.sin(t * 60) * 0.03 : 0;
+      if (a.face) { const bl = blinkOf(t, p.seed) || p.frozenT > 0 || (p.type === 'potato' && p.arm > 0); for (const e of a.face.eyes) e.scale.y = bl ? 0.12 : 1; }
+      if (p.type === 'bomb' || p.type === 'chili') { const sw = p.fuse >= 0 ? (1 - p.fuse / 0.9) * 0.3 + Math.sin(t * 40) * 0.03 : 0; a.body.scale.multiplyScalar(1 + sw); if (a.parts.spark) a.parts.spark.visible = Math.sin(t * 30) > 0; }
+      if (p.type === 'potato') { const armed = p.arm <= 0; a.parts.light.visible = armed && Math.sin(t * 8) > 0; a.parts.pot.position.y = armed ? 0.14 : 0.06; }
+      if (p.type === 'dewcap' && a.parts.cap) a.parts.cap.scale.y = 0.34 * (1 + Math.max(0, 1 - p.timer / 1.2) * 0.15);
+      if (p.type === 'sunbloom' && a.parts.head) a.parts.head.rotation.z = Math.sin(t * 1.5 + p.seed * 5) * 0.15;
+      if (p.type === 'starfruit' && a.parts.star) a.parts.star.rotation.y = Math.sin(t * 2 + p.seed) * 0.4;
+      // pumpkin shell armor + frozen cube
+      const shelled = p.shell > 0;
+      if (shelled && !a.shell) { a.shell = new T.Group(); pumpkin(a.shell, 1.35); a.shell.children.forEach(m => { if (m.material !== INK) { m.material = m.material.clone(); m.material.transparent = true; m.material.opacity = 0.85; } }); a.g.add(a.shell); }
+      if (a.shell) a.shell.visible = shelled;
+      if (p.frozenT > 0 && !a.ice) { a.ice = new T.Mesh(G.box, ICE); a.ice.scale.set(0.8, 0.95, 0.7); a.ice.position.y = 0.45; a.g.add(a.ice); }
+      if (a.ice) a.ice.visible = p.frozenT > 0;
+    }
+    for (const e of enemies) {
+      seen.add(e); let a = AG.map.get(e);
+      if (!a) { a = makeSlime(e, fxE); a.kind = 'e'; AG.map.set(e, a); AG.root.add(a.g); }
+      const sc = e.type === 'king' ? 1.75 : e.small ? 0.72 : e.type === 'splitter' ? 1.25 : e.type === 'mama' ? 1.35 : e.type === 'zippy' || e.type === 'bouncy' ? 0.85 : 1;
+      a.g.scale.setScalar(S * sc * (e.spawnT > 0 ? 0.6 : 1));
+      const [x, y] = scr(e.vr == null ? e.row : e.vr, e.x);
+      const flying = e.type === 'balloon' && e.fly !== false;
+      let hop = 0;
+      if (e.type === 'hopper') hop = Math.abs(Math.sin(t * 5 + e.seed)) * 0.1;
+      if (e.type === 'bouncy') hop = Math.abs(Math.sin(t * 6 + e.seed)) * 0.16;
+      if (flying) hop = 0.46 + Math.sin(t * 2 + e.seed * 3) * 0.05;
+      if (e.jump > 0) hop = Math.sin((1 - e.jump / 0.7) * Math.PI) * 0.6;
+      a.g.position.set(gx(x), -cl * 0.02 + hop * S * sc * 0.9, gz(y) + cl * 0.3);
+      const wob = Math.sin(t * 7 + e.seed * 5); let sx = 1 + wob * 0.05, sy = 1 - wob * 0.05;
+      if (e.eating) { const k = Math.abs(Math.sin(t * 9)); sx += k * 0.1; sy -= k * 0.1; }
+      a.body.scale.set(sx, sy, sx);
+      if (a.parts.balloon) a.parts.balloon.visible = flying;
+      if (a.parts.shield) a.parts.shield.visible = e.shield > 0;
+      if (a.parts.acorn) a.parts.acorn.visible = e.armor > 0;
+      const slow = e.slowT > 0; a.parts.frost.visible = slow;
+      if (a.mat) {
+        if (e.flash > 0) a.mat.color.setHex(0xffffff); else if (slow) a.mat.color.setHex(0xbfefff); else a.mat.color.copy(a.col);
+        const ghosty = (e.type === 'ghost' && (e.x == null || e.x > 6.5)) || e.ghostT > 0;
+        a.mat.opacity = ghosty ? 0.3 + Math.sin(t * 4 + e.seed) * 0.1 : e.type === 'ghost' ? 0.75 : 0.93;
+        a.g.visible = true;
+      }
+      if (a.face) { const bl = blinkOf(t, e.seed); for (const ey of a.face.eyes) ey.scale.y = bl ? 0.12 : 1; a.face.mouth.scale.y = (e.eating ? 1.6 : 1) * a.face.mouth.scale.x; }
+    }
+    for (const [k, a] of AG.map) if (!seen.has(k)) { AG.root.remove(a.g); dispose(a); AG.map.delete(k); }
+    return true;
+  }
+  function clearActors() { if (!AG.root) return; for (const [k, a] of AG.map) { AG.root.remove(a.g); dispose(a); } AG.map.clear(); }
+  // shadows flag follows quality: rebuild actors when quality changes
+  let lastQ = -1;
+  function syncQ() { if (lastQ !== Q) { lastQ = Q; clearActors(); } }
+  // automatic quality: measure frame time for the first seconds of play
+  const fpsM = { n: 0, sum: 0, last: 0, done: false };
+  function autoTune() {
+    if (gfx !== 'auto' || fpsM.done) return; const now = performance.now();
+    if (fpsM.last) { const dt = now - fpsM.last; if (dt < 250) { fpsM.sum += dt; fpsM.n++; } }
+    fpsM.last = now;
+    if (fpsM.n >= 150) { const avg = fpsM.sum / fpsM.n; if (avg > 22 && Q > 0) { Q--; built = ''; fpsM.n = 0; fpsM.sum = 0; } else fpsM.done = true; }
+  }
+
   function frame(o) {
-    if (!R) return;
+    if (!R) return false;
+    syncQ(); autoTune();
     const key = o.w + 'x' + o.h + ':' + o.lay.cell.toFixed(2) + ':' + o.lay.portrait + ':' + o.world + ':' + Q;
     if (key !== built) { built = key; build(o); }
-    R.render(scene, cam);
+    let act = false; if (o.plants) act = actors(o); else if (AG.root) clearActors();
+    R.render(scene, cam); return act;
   }
-  window.Garden3D = { init, frame, setQ, get gfx() { return gfx; }, get ok() { return !!R; } };
+  window.Garden3D = { init, frame, setQ, get q() { return Q; }, get gfx() { return gfx; }, get ok() { return !!R; } };
 })();
